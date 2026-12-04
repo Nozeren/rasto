@@ -49,7 +49,9 @@ All tools answer JSON with `ok`, like the existing ones. Paths are absolute. Rem
 rendered (any other path or `../` id is "not found"), and write a report only inside the recordings folder. Number
 inputs that aren't numbers, and a `step` without a step, are refused. Tutorial scripts may drive only the app they
 name: `app.baseUrl` (and a `baseUrl` override) must be http(s), `goto` and `api` must stay on its origin, step ids use
-`[A-Za-z0-9_-]`, and a voice is a name, never a path. Old check folders (newest 10 kept), frame sets (newest 30) and
+`[A-Za-z0-9_-]`, and a voice is a name, never a path. api requests don't follow redirects; a page that ends up on
+another site (a redirect, or a click on an external link) stops the job after that action, so clicks can still leave
+the app briefly. Old check folders (newest 10 kept), frame sets (newest 30) and
 work folders unused for 30 days are pruned.
 
 ## In the app

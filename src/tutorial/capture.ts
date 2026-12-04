@@ -253,10 +253,15 @@ export async function perform(page: Page, action: Action, resolveUrl: (target: s
   else if ('select' in action) await page.locator(action.select).first().selectOption({ label: action.option }, { timeout: 10_000 });
   else if ('api' in action) {
     const { method, path: route, body } = action.api;
-    const response = await page.request.fetch(resolveUrl(route), { method, data: body });
+    // No redirects: a request with the app's cookies must not be sent on to another site.
+    const response = await page.request.fetch(resolveUrl(route), { method, data: body, maxRedirects: 0 });
     // A setup that was already done (409 and friends) is fine; a server error is not.
     if (response.status() >= 500) throw new Error(`${method} ${route} answered ${response.status()}`);
   }
+  // A goto (or a click) that ended up on another site, e.g. through a redirect: stop there.
+  const now = page.url();
+  const app = new URL(resolveUrl('/')).origin;
+  if (/^https?:/.test(now) && new URL(now).origin !== app) throw new Error(`the page left the app (${app}) for ${new URL(now).origin}`);
 }
 
 /** Types `text` into the field one burst at a time (one character, or a few for long text), a still after each. */

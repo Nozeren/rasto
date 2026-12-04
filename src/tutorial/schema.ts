@@ -67,8 +67,10 @@ Also text=New run, #id, css=.class. When a locator matches several elements the 
 A script drives a real browser against the app it names, so Rasto limits what it can reach: app.baseUrl (and a
 baseUrl override) must be http or https; goto and api must stay on that origin (paths, or URLs with the same scheme,
 host and port); step ids use letters, digits, "-" and "_"; a voice is the name of a model in the Piper voices
-folder, never a path. Locators and typed text run in the app's page like a user's clicks would. Only render scripts
-you would let click through your app.
+folder, never a path. api requests don't follow redirects. A goto or click that ends on another site (a redirect, an
+external link) is noticed after that action and stops the job, so the page has already loaded there by then: clicks
+can still leave the app. Locators and typed text run in the app's page like a user's clicks would. Only render
+scripts you would let click through your app.
 
 ## Rules that make a good video
 - Render from a fresh app instance: the capture changes data (sign-ins, created records), and so does the check.
