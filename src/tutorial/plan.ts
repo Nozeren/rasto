@@ -91,7 +91,7 @@ const MAX_ZOOM = 1.8;
 export const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 const CUE_WORDS: Record<string, RegExp> = {
-  click: /\b(click|clicks|clicking|select|choose|open|tap|pick|hit|press)\b/gi,
+  click: /\b(click|clicks|clicking|select|choose|open|tap|pick|hit|press|tick|check|mark|save|start|pass)\b/gi,
   fill: /\b(click|type|typing|enter|fill|write|put)\b/gi,
   press: /\b(press|hit|submit)\b/gi,
   hover: /\b(hover|point|move|rest)\b/gi,
@@ -100,8 +100,9 @@ const CUE_WORDS: Record<string, RegExp> = {
 /** The words a locator's target is called on screen, e.g. `text=Pay for an order` or `role=button[name="Save"]`. */
 function targetName(locator: string | undefined): string | null {
   if (!locator) return null;
-  const quoted = /(?:name|text|label|placeholder)\s*[=*^$~]*\s*["'/]([^"'/]+)["'/]/i.exec(locator) ?? /^text=["']?([^"']+)["']?$/i.exec(locator);
-  const name = quoted ? quoted[1].replace(/[\^$\\]/g, '').trim().toLowerCase() : '';
+  // The first quoted or /regex/ value: a name, a text, or an attribute such as type="password".
+  const quoted = /["'/]([^"'/]{3,})["'/]/.exec(locator) ?? /^text=(.{3,})$/i.exec(locator);
+  const name = quoted ? quoted[1].replace(/[\^$\\]/g, '').replace(/[↵⏎]/g, '').trim().toLowerCase() : '';
   return name.length >= 3 ? name : null;
 }
 
@@ -141,7 +142,8 @@ function spoken(sentences: { text: string; duration: number }[], start: number, 
 /** The view that shows `box` comfortably, or the whole page when it is already big. */
 export function viewFor(box: Box, page: [number, number]): View {
   const [pw, ph] = page;
-  const wanted = Math.max(box.w * 2.4, box.h * 2.4 * (pw / ph), box.w + 360, pw / MAX_ZOOM);
+  // Context around the target: generous for small things, at least 30% on each side for wide ones (a text field).
+  const wanted = Math.max(Math.min(box.w * 2.4, box.w + 600), box.w * 1.6, box.h * 2.4 * (pw / ph), box.w + 300, pw / MAX_ZOOM);
   let z = Math.min(MAX_ZOOM, pw / wanted);
   if (z < 1.2) return { cx: pw / 2, cy: ph / 2, z: 1 };
   z = Math.round(z * 100) / 100;
@@ -455,7 +457,9 @@ export function buildPlan(script: Script, timeline: Timeline, track: VoiceTrack)
     // A callout with no action on it: look at it.
     const lastFrame = actions.length ? actions[actions.length - 1].after : cap.start;
     const calloutBox = cap.calloutBoxes[lastFrame];
-    if (step.callout && calloutBox && zoomMode === 'target' && !showsComfortably(view, calloutBox, page)) {
+    const calloutView = calloutBox ? viewFor(calloutBox, page) : null;
+    const lookAtCallout = calloutView && (view.z === 1 ? calloutView.z > 1 : !showsComfortably(view, calloutBox!, page));
+    if (step.callout && calloutBox && zoomMode === 'target' && lookAtCallout) {
       free = Math.max(free, moveCamera(viewFor(calloutBox, page), free));
     }
 
