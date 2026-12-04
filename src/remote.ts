@@ -25,6 +25,20 @@ export interface RemoteHandlers {
   note(text: string): Promise<unknown>;
   /** GET /status */
   status(): Promise<unknown>;
+  /** GET /tutorial/schema: the script.json format and an example */
+  tutorialSchema(): Promise<unknown>;
+  /** POST /tutorial/check { script, baseUrl? }: a dry run; answers when it is done */
+  tutorialCheck(body: Record<string, unknown>): Promise<unknown>;
+  /** POST /tutorial/render { script, baseUrl?, stages?, voice?, output?, displayHost? }: answers { job } at once */
+  tutorialRender(body: Record<string, unknown>): Promise<unknown>;
+  /** GET /tutorial/status?job= */
+  tutorialStatus(job?: string): Promise<unknown>;
+  /** POST /frames { video | recording, at | every | step, width? } */
+  frames(body: Record<string, unknown>): Promise<unknown>;
+  /** GET /recordings?limit=&filter= */
+  recordings(limit?: number, filter?: string): Promise<unknown>;
+  /** POST /evidence { recording?, case? } */
+  evidence(body: Record<string, unknown>): Promise<unknown>;
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -52,13 +66,25 @@ async function readBody(request: http.IncomingMessage): Promise<Record<string, u
 }
 
 async function route(request: http.IncomingMessage, handlers: RemoteHandlers): Promise<[number, unknown]> {
-  const key = `${request.method} ${request.url}`;
+  const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+  const key = `${request.method} ${url.pathname}`;
+  const query = (name: string) => url.searchParams.get(name) ?? undefined;
   if (key === 'GET /status') return [200, await handlers.status()];
   if (key === 'GET /windows') return [200, await handlers.windows()];
   if (key === 'GET /tabs') return [200, await handlers.tabs()];
   if (key === 'POST /record') return [200, await handlers.record(await readBody(request))];
   if (key === 'POST /control') return [200, await handlers.control(String((await readBody(request)).action ?? ''))];
   if (key === 'POST /note') return [200, await handlers.note(String((await readBody(request)).text ?? ''))];
+  if (key === 'GET /tutorial/schema') return [200, await handlers.tutorialSchema()];
+  if (key === 'POST /tutorial/check') return [200, await handlers.tutorialCheck(await readBody(request))];
+  if (key === 'POST /tutorial/render') return [200, await handlers.tutorialRender(await readBody(request))];
+  if (key === 'GET /tutorial/status') return [200, await handlers.tutorialStatus(query('job'))];
+  if (key === 'POST /frames') return [200, await handlers.frames(await readBody(request))];
+  if (key === 'GET /recordings') {
+    const limit = query('limit');
+    return [200, await handlers.recordings(limit ? Number(limit) : undefined, query('filter'))];
+  }
+  if (key === 'POST /evidence') return [200, await handlers.evidence(await readBody(request))];
   return [404, { ok: false, error: `Unknown request: ${key}` }];
 }
 

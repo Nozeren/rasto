@@ -18,7 +18,7 @@ const EMBED_MAX_BYTES = 25 * 1024 * 1024;
 /** A bigger .har stays out of the report (it's next to the video). */
 const ATTACH_MAX_BYTES = 15 * 1024 * 1024;
 
-interface LogStep {
+export interface LogStep {
   at: string;
   step: string;
   text: string;
@@ -27,7 +27,7 @@ interface LogStep {
   notes?: { at: string; text: string }[];
 }
 
-interface LogCase {
+export interface LogCase {
   id: string;
   row: string | null;
   title: string;
@@ -72,7 +72,7 @@ function caseName(c: LogCase): string {
 }
 
 /** Which requests happened while each step was on screen: from its time to the next step's (in any case). */
-function requestsByStep(cases: LogCase[], requests: HistoryRequest[]): Map<LogStep, HistoryRequest[]> {
+export function requestsByStep(cases: LogCase[], requests: HistoryRequest[]): Map<LogStep, HistoryRequest[]> {
   const steps = cases.flatMap((c) => c.steps).sort((a, b) => seconds(a.at) - seconds(b.at));
   const byStep = new Map<LogStep, HistoryRequest[]>(steps.map((s) => [s, []]));
   for (const request of requests) {

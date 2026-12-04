@@ -21,6 +21,9 @@ import { startScreencast, stopScreencast, tabThumbnail } from './screencast';
 import { HotkeyAction, loadSettings, OutputSettings, Preferences, remember, saveSettings, Settings } from './settings';
 import { credentialSource, loadCase, loadRun, parseCaseId, parseRunId, setCredentials, testConnection } from './testrail';
 import { postRecording, RumoConfig, testConnection as testRumoConnection } from './rumo';
+import { evidence, frames, listRecordings } from './evidence';
+import { checkScript, describeJob, findJob, Job, renderedLogs, renderScript, setupTutorialJobs } from './tutorialjobs';
+import { EXAMPLE, FORMAT } from './tutorial/schema';
 import { appendChunk, beginCapture, discardUnsaved, endCapture, isCapturing, listUnsaved, writeSnapshot } from './unsaved';
 
 
@@ -445,7 +448,7 @@ ipcMain.handle('open-screen-settings', async () => {
   await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
 });
 
-ipcMain.handle('history-list', async () => listHistory(settings.output.root));
+ipcMain.handle('history-list', async () => listHistory(settings.output.root, await renderedLogs()));
 
 /** A recording's requests, for History. Only a .har inside the recordings folder is read. */
 ipcMain.handle('history-network', async (_event, har: string) => {
@@ -623,6 +626,121 @@ async function remoteTabs(): Promise<unknown> {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Tutorials (tutorialjobs.ts) and evidence for agents (evidence.ts).
+
+/** What the window shows of a job: the progress line in the main window. */
+function jobLine(job: Job) {
+  return { job: job.job, kind: job.kind, title: job.title, script: job.script, state: job.state, stage: job.stage, progress: job.progress, error: job.error, result: job.state === 'done' ? describeJob(job, 0) : undefined };
+}
+
+setupTutorialJobs({
+  userData: () => app.getPath('userData'),
+  root: () => settings.output.root,
+  changed: (job) => mainWindow?.webContents.send('tutorial-job', jobLine(job)),
+  rendered: () => mainWindow?.webContents.send('history-changed'),
+});
+
+const STAGE_NAMES = ['capture', 'voice', 'compose'] as const;
+
+/** A script path from an agent or the window: absolute, a .json that exists. */
+async function scriptPath(value: unknown): Promise<string> {
+  const file = String(value ?? '');
+  if (!path.isAbsolute(file) || !file.endsWith('.json')) throw new Error('script must be the absolute path of a tutorial script.json');
+  await fs.access(file).catch(() => {
+    throw new Error(`No script at ${file}`);
+  });
+  return file;
+}
+
+async function tutorialCheck(body: Record<string, unknown>): Promise<unknown> {
+  try {
+    const job = await checkScript(await scriptPath(body.script), body.baseUrl ? String(body.baseUrl) : undefined);
+    if (job.state === 'error') return { ok: false, error: job.error, log: job.log.slice(-10) };
+    return { ...(job.result as object), job: job.job };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+async function tutorialRender(body: Record<string, unknown>): Promise<unknown> {
+  try {
+    const stages = Array.isArray(body.stages) ? body.stages.map(String) : undefined;
+    const unknown = stages?.filter((stage) => !(STAGE_NAMES as readonly string[]).includes(stage));
+    if (unknown?.length) return { ok: false, error: `Unknown stage ${unknown.join(', ')}: use capture, voice, compose` };
+    const output = body.output ? String(body.output) : undefined;
+    if (output && (!path.isAbsolute(output) || !output.toLowerCase().endsWith('.mp4'))) return { ok: false, error: 'output must be an absolute path ending in .mp4' };
+    const job = await renderScript({
+      script: await scriptPath(body.script),
+      baseUrl: body.baseUrl ? String(body.baseUrl) : undefined,
+      stages: stages as (typeof STAGE_NAMES)[number][] | undefined,
+      voice: body.voice ? String(body.voice) : undefined,
+      output,
+      displayHost: body.displayHost ? String(body.displayHost) : undefined,
+    });
+    return { ok: true, job: job.job, state: job.state, hint: 'Poll rasto_tutorial_status with this job; a full render of a 4-minute video takes about 10 minutes.' };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+async function tutorialStatus(id?: string): Promise<unknown> {
+  const job = findJob(id);
+  if (!job) return { ok: false, error: id ? `No job ${id} (jobs are kept until Rasto quits)` : 'No tutorial job yet' };
+  return { ok: job.state !== 'error', ...describeJob(job) };
+}
+
+async function remoteFrames(body: Record<string, unknown>): Promise<unknown> {
+  try {
+    const at = Array.isArray(body.at) ? body.at.map(Number) : body.at !== undefined ? [Number(body.at)] : undefined;
+    const step = body.step && typeof body.step === 'object' ? (body.step as { case?: string; step: number | string }) : undefined;
+    const result = await frames(path.join(app.getPath('userData'), 'frames'), settings.output.root, await renderedLogs(), {
+      video: body.video ? String(body.video) : undefined,
+      recording: body.recording ? String(body.recording) : undefined,
+      at,
+      every: body.every !== undefined ? Number(body.every) : undefined,
+      step,
+      width: body.width !== undefined ? Number(body.width) : undefined,
+    });
+    return { ok: true, ...result };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+async function remoteRecordings(limit?: number, filter?: string): Promise<unknown> {
+  try {
+    return { ok: true, folder: settings.output.root, recordings: await listRecordings(settings.output.root, await renderedLogs(), { limit, filter }) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+async function remoteEvidence(body: Record<string, unknown>): Promise<unknown> {
+  try {
+    return { ok: true, ...(await evidence(settings.output.root, await renderedLogs(), body.recording ? String(body.recording) : undefined, body.case ? String(body.case) : undefined)) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** ① Cases: a tutorial script picked in the window. */
+ipcMain.handle('tutorial-open', async () => {
+  const picked = await dialog.showOpenDialog(mainWindow!, { title: 'Open a tutorial script', filters: [{ name: 'Tutorial script', extensions: ['json'] }], properties: ['openFile'] });
+  const file = picked.filePaths[0];
+  if (picked.canceled || !file) return { ok: false, canceled: true };
+  try {
+    const data = JSON.parse(await fs.readFile(file, 'utf-8'));
+    if (!data.parts || !data.app) return { ok: false, error: 'This JSON is not a tutorial script (it has no app and parts)' };
+    const steps = (data.parts as { title: string; steps: unknown[] }[]).map((part) => ({ title: part.title, steps: part.steps.length }));
+    return { ok: true, script: file, title: String(data.title ?? ''), slug: String(data.slug ?? ''), baseUrl: String(data.app.baseUrl ?? ''), parts: steps };
+  } catch (error) {
+    return failure(error);
+  }
+});
+ipcMain.handle('tutorial-check', async (_event, script: string, baseUrl?: string) => tutorialCheck({ script, baseUrl }));
+ipcMain.handle('tutorial-render', async (_event, script: string, baseUrl?: string) => tutorialRender({ script, baseUrl }));
+
 async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
   const featurePath = String(body.feature ?? '');
   if (!path.isAbsolute(featurePath)) return { ok: false, error: 'feature must be an absolute path to a .feature file or a .md guide' };
@@ -653,6 +771,13 @@ function applyRemoteControl(): Promise<void> {
         control: (action) => askRenderer('control', { action }),
         note: (text) => askRenderer('note', { text }),
         status: () => askRenderer('status'),
+        tutorialSchema: async () => ({ ok: true, format: FORMAT, example: EXAMPLE }),
+        tutorialCheck,
+        tutorialRender,
+        tutorialStatus,
+        frames: remoteFrames,
+        recordings: remoteRecordings,
+        evidence: remoteEvidence,
       });
     } catch (error) {
       console.error(`[remote] could not start: ${(error as Error).message}`);

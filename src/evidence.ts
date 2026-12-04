@@ -1,0 +1,195 @@
+/**
+ * An agent's eyes on what Rasto recorded (remote API → rasto_recordings, rasto_evidence, rasto_frames). Nothing new is
+ * computed here: recordings are History's list (output.ts), per-step console and failed requests are what the HTML
+ * report shows (htmlreport.ts, from the step log and the .har), and the report itself is written the same way.
+ */
+import { createHash } from 'crypto';
+import { promises as fs } from 'fs';
+import path from 'path';
+import { runFfmpeg } from './compress';
+import { requestsByStep, seconds, writeReport } from './htmlreport';
+import { HistoryEntry, listHistory, readHarRequests, readHistoryEntry } from './output';
+
+/** A recording's id: its step log's path under the recordings folder without ".json" (absolute when elsewhere). */
+export function recordingId(root: string, log: string): string {
+  const relative = path.relative(path.resolve(root), log);
+  const inside = !relative.startsWith('..') && !path.isAbsolute(relative);
+  return (inside ? relative : log).replace(/\.json$/, '').split(path.sep).join('/');
+}
+
+export async function listRecordings(root: string, extra: string[], options: { limit?: number; filter?: string } = {}): Promise<Record<string, unknown>[]> {
+  const filter = options.filter?.trim().toLowerCase();
+  const entries = (await listHistory(root, extra)).filter((entry) => {
+    if (!filter) return true;
+    if (filter === 'fail') return entry.overall === 'fail' || entry.cases.some((c) => c.result === 'fail');
+    const text = [entry.subject, entry.config, entry.overall, entry.kind ?? '', ...entry.cases.flatMap((c) => [c.id, c.title, c.row ?? ''])].join(' ').toLowerCase();
+    return text.includes(filter);
+  });
+  return entries.slice(0, Math.max(1, Math.min(200, options.limit ?? 20))).map((entry) => ({
+    id: recordingId(root, entry.log),
+    kind: entry.kind ?? 'test',
+    video: entry.video,
+    videoExists: entry.videoExists,
+    log: entry.log,
+    startedAt: entry.startedAt,
+    duration: entry.duration,
+    subject: entry.subject,
+    config: entry.config,
+    overall: entry.overall,
+    cases: entry.cases.map((c) => ({ id: c.id, row: c.row, title: c.title, result: c.result, steps: c.steps.length })),
+  }));
+}
+
+/**
+ * Finds a recording by id (from listRecordings), by the path of its .json, .mp4 or .html, or the latest one when
+ * `recording` is empty.
+ */
+export async function findRecording(root: string, extra: string[], recording?: string): Promise<HistoryEntry> {
+  if (!recording) {
+    const [latest] = await listHistory(root, extra);
+    if (!latest) throw new Error('No recordings yet');
+    return latest;
+  }
+  const candidates = path.isAbsolute(recording)
+    ? [recording.replace(/\.(mp4|html|har)$/i, '.json')]
+    : [path.join(root, `${recording}.json`), path.join(root, recording.replace(/\.(mp4|json)$/i, '') + '.json')];
+  for (const log of candidates) {
+    const entry = await readHistoryEntry(log.endsWith('.json') ? log : `${log}.json`);
+    if (entry) return entry;
+  }
+  throw new Error(`No recording "${recording}": use an id from rasto_recordings, or the path of its .mp4 or .json`);
+}
+
+const cases = (entry: HistoryEntry, wanted?: string) => {
+  const list = wanted
+    ? entry.cases.filter((c) => [c.id, c.row ? `${c.id}.${c.row}` : '', c.row ? `${c.id} · ${c.row}` : ''].some((name) => name.toLowerCase() === wanted.toLowerCase()))
+    : entry.cases;
+  if (wanted && !list.length) throw new Error(`No case "${wanted}" in this recording (cases: ${entry.cases.map((c) => c.id + (c.row ? `.${c.row}` : '')).join(', ')})`);
+  return list;
+};
+
+/** Per case and step: what happened, from the step log and the .har, plus the clips and the report. */
+export async function evidence(root: string, extra: string[], recording?: string, caseId?: string): Promise<Record<string, unknown>> {
+  const entry = await findRecording(root, extra, recording);
+  const requests = entry.har ? await readHarRequests(entry.har).catch(() => []) : [];
+  const byStep = requestsByStep(entry.cases, requests);
+  let report: string | undefined;
+  if (entry.kind !== 'tutorial') {
+    report = entry.log.replace(/\.json$/, '.html');
+    const fresh = await fs.stat(report).then((r) => fs.stat(entry.log).then((l) => r.mtimeMs >= l.mtimeMs)).catch(() => false);
+    if (!fresh) report = await writeReport(entry.log).catch(() => undefined);
+  }
+  const selected = cases(entry, caseId);
+  return {
+    id: recordingId(root, entry.log),
+    kind: entry.kind ?? 'test',
+    video: entry.video,
+    log: entry.log,
+    ...(report ? { report } : {}),
+    ...(entry.har ? { har: entry.har } : {}),
+    duration: entry.duration,
+    overall: entry.overall,
+    ...(entry.browserConsole ? { browserConsole: entry.browserConsole } : {}),
+    cases: selected.map((c) => ({
+      id: c.id,
+      row: c.row,
+      title: c.title,
+      result: c.result,
+      clips: entry.clips.filter((clip) => clip.case === (c.row ? `${c.id} · ${c.row}` : c.id) || clip.case === c.title).map((clip) => ({ kind: clip.kind, file: clip.file, from: clip.from, to: clip.to })),
+      steps: c.steps.map((step, index) => {
+        const stepRequests = byStep.get(step) ?? [];
+        const failed = stepRequests.filter((r) => r.failed);
+        const errors = step.console?.filter((e) => e.level === 'error') ?? [];
+        const warnings = step.console?.filter((e) => e.level === 'warn') ?? [];
+        return {
+          n: index + 1,
+          step: step.step,
+          text: step.text,
+          at: seconds(step.at),
+          ...(step.notes?.length ? { notes: step.notes } : {}),
+          ...(step.actions?.length ? { actions: step.actions } : {}),
+          ...(errors.length ? { consoleErrors: errors } : {}),
+          ...(warnings.length ? { consoleWarnings: warnings } : {}),
+          requests: stepRequests.length,
+          ...(failed.length ? { failedRequests: failed.map((r) => ({ at: r.at, method: r.method, url: r.url, status: r.status, ...(r.error ? { error: r.error } : {}) })) } : {}),
+        };
+      }),
+    })),
+  };
+}
+
+const MAX_FRAMES = 60;
+
+export interface FramesRequest {
+  video?: string;
+  recording?: string;
+  at?: number[];
+  every?: number;
+  /** A case (id, or id.row) and a step: its number (1-based, as rasto_evidence lists them) or, for a tutorial, its id. */
+  step?: { case?: string; step: number | string };
+  width?: number;
+}
+
+async function videoLength(video: string): Promise<number> {
+  // ffmpeg prints "Duration: 00:04:09.93" for the input; no output asked, so it exits with an error after it.
+  let duration = 0;
+  await runFfmpeg(['-i', video], 0).catch((error: Error) => {
+    const match = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(error.message);
+    if (match) duration = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+  });
+  return duration;
+}
+
+/** Extracts JPEGs at the asked times into `<cache>/<video hash>/`; returns them with their times (seconds). */
+export async function frames(cache: string, root: string, extra: string[], request: FramesRequest): Promise<Record<string, unknown>> {
+  let video = request.video ? path.resolve(request.video) : '';
+  let entry: HistoryEntry | null = null;
+  if (request.recording || !video) {
+    if (!request.video) entry = await findRecording(root, extra, request.recording);
+    if (entry) video = entry.video;
+  } else {
+    entry = await readHistoryEntry(video.replace(/\.mp4$/i, '.json'));
+  }
+  const stat = await fs.stat(video).catch(() => null);
+  if (!stat) throw new Error(`No video at ${video}`);
+  const width = Math.max(160, Math.min(3840, Math.round(request.width ?? 960)));
+
+  let times: { at: number; label?: string }[] = [];
+  if (request.at?.length) times = request.at.map((at) => ({ at: Number(at) }));
+  else if (request.every) {
+    const length = await videoLength(video);
+    const every = Math.max(0.5, Number(request.every), length / MAX_FRAMES);
+    for (let at = 0; at < length; at += every) times.push({ at: Math.round(at * 10) / 10 });
+  } else if (request.step) {
+    if (!entry) throw new Error('step needs a recording (or a video with its step log next to it)');
+    const list = cases(entry, request.step.case);
+    const wanted = request.step.step;
+    const all = entry.cases.flatMap((c) => c.steps).map((s) => seconds(s.at)).sort((a, b) => a - b);
+    for (const c of list) {
+      const index = typeof wanted === 'number' || /^\d+$/.test(String(wanted))
+        ? Number(wanted) - 1
+        : c.steps.findIndex((s) => (s as { id?: string }).id === wanted);
+      const step = c.steps[index];
+      if (!step) throw new Error(`No step ${wanted} in case ${c.id} (it has ${c.steps.length})`);
+      const start = seconds(step.at);
+      const end = all.find((t) => t > start + 0.05) ?? start + 3;
+      times.push({ at: Math.round((start + Math.min(0.8, (end - start) / 2)) * 10) / 10, label: `start of ${c.id} step ${wanted}` });
+      times.push({ at: Math.round(Math.max(start, end - 0.3) * 10) / 10, label: `end of ${c.id} step ${wanted}` });
+      if (!request.step.case) break;
+    }
+  } else throw new Error('Give at (seconds), every (seconds) or step ({ case, step })');
+  times = times.filter((t) => Number.isFinite(t.at) && t.at >= 0).slice(0, MAX_FRAMES);
+
+  const folder = path.join(cache, createHash('sha256').update(`${video}:${stat.mtimeMs}`).digest('hex').slice(0, 16));
+  await fs.mkdir(folder, { recursive: true });
+  const out: { at: number; file: string; label?: string }[] = [];
+  for (const time of times) {
+    const file = path.join(folder, `t${time.at.toFixed(1).padStart(6, '0')}_w${width}.jpg`);
+    if (!(await fs.stat(file).catch(() => null))) {
+      await runFfmpeg(['-ss', String(time.at), '-i', video, '-frames:v', '1', '-vf', `scale=${width}:-2`, '-q:v', '3', file]);
+      if (!(await fs.stat(file).catch(() => null))) continue; // past the end
+    }
+    out.push({ at: time.at, file, ...(time.label ? { label: time.label } : {}) });
+  }
+  return { video, frames: out };
+}

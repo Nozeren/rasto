@@ -23,6 +23,14 @@ function readConnection() {
   }
 }
 
+const absolute = (file) => (file ? path.resolve(file) : file);
+
+/** A recording given as a file (.mp4/.json/.html that exists here) becomes absolute; an id from `recordings` stays. */
+function maybePath(value) {
+  if (path.isAbsolute(value) || !/\.(mp4|json|html)$/i.test(value)) return value;
+  return fs.existsSync(value) ? path.resolve(value) : value;
+}
+
 /** Sends one request to the running Rasto and resolves with its JSON answer. */
 function request(method, route, body) {
   const { port, token } = readConnection();
@@ -55,4 +63,18 @@ module.exports = {
   record: ({ feature, window, tab, subject, config, run }) => request('POST', '/record', { feature: path.resolve(feature), window, tab, subject, config, run }),
   control: (action) => request('POST', '/control', { action }),
   note: (text) => request('POST', '/note', { text }),
+  tutorialSchema: () => request('GET', '/tutorial/schema'),
+  tutorialCheck: ({ script, baseUrl }) => request('POST', '/tutorial/check', { script: absolute(script), baseUrl }),
+  tutorialRender: ({ script, baseUrl, stages, voice, output, displayHost }) =>
+    request('POST', '/tutorial/render', { script: absolute(script), baseUrl, stages, voice, output: output && absolute(output), displayHost }),
+  tutorialStatus: (job) => request('GET', `/tutorial/status${job ? `?job=${encodeURIComponent(job)}` : ''}`),
+  frames: ({ video, recording, at, every, step, width }) =>
+    request('POST', '/frames', { video: video && absolute(video), recording: recording && maybePath(recording), at, every, step, width }),
+  recordings: ({ limit, filter } = {}) => {
+    const query = new URLSearchParams();
+    if (limit) query.set('limit', String(limit));
+    if (filter) query.set('filter', filter);
+    return request('GET', `/recordings${query.size ? `?${query}` : ''}`);
+  },
+  evidence: ({ recording, case: caseId } = {}) => request('POST', '/evidence', { recording: recording && maybePath(recording), case: caseId }),
 };

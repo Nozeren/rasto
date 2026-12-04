@@ -226,8 +226,8 @@ export async function writeChapters(file: string, meta: RecordingMeta): Promise<
 }
 
 export interface HistoryEntry {
-  /** 'guide' for a guide's recording; test runs leave it out. */
-  kind?: 'guide';
+  /** 'guide' for a guide's recording, 'tutorial' for a rendered tutorial video; test runs leave it out. */
+  kind?: 'guide' | 'tutorial';
   log: string;
   video: string;
   videoExists: boolean;
@@ -245,6 +245,10 @@ export interface HistoryEntry {
   network?: NetworkSummary;
   /** Paths absolute. */
   clips: SavedClip[];
+  /** A tutorial's chapters (seconds), its captions (.srt) and chapters .md, absolute. */
+  chapters?: { at: number; title: string }[];
+  srt?: string;
+  chaptersMd?: string;
 }
 
 /** A step as the step log has it, with what happened during it. */
@@ -290,12 +294,50 @@ export async function readHarRequests(har: string): Promise<HistoryRequest[]> {
   });
 }
 
+/** One step log as History shows it, or null when the file isn't a Rasto log. */
+export async function readHistoryEntry(log: string, subjectDir?: string, configDir?: string): Promise<HistoryEntry | null> {
+  const folder = path.dirname(log);
+  try {
+    const data = JSON.parse(await fs.readFile(log, 'utf-8'));
+    if (typeof data.video !== 'string' || !Array.isArray(data.cases)) return null;
+    const video = path.join(folder, data.video);
+    const stat = await fs.stat(video).catch(() => null);
+    const har = typeof data.network === 'object' && data.network?.har ? path.join(folder, data.network.har) : undefined;
+    const harExists = har ? !!(await fs.stat(har).catch(() => null)) : false;
+    const tutorial = data.kind === 'tutorial';
+    return {
+      kind: data.kind === 'guide' || tutorial ? data.kind : undefined,
+      log,
+      video,
+      videoExists: !!stat,
+      bytes: stat?.size ?? 0,
+      subject: data.subject ?? path.basename(subjectDir ?? path.dirname(folder)),
+      config: data.config ?? path.basename(configDir ?? folder),
+      startedAt: data.startedAt ?? '',
+      duration: data.duration ?? '',
+      overall: data.overall ?? '',
+      cases: data.cases,
+      ...(data.browserConsole ? { browserConsole: data.browserConsole } : {}),
+      ...(harExists ? { har, network: data.network } : {}),
+      clips: (Array.isArray(data.clips) ? (data.clips as SavedClip[]) : []).map((c) => ({ ...c, file: path.join(folder, c.file) })),
+      ...(tutorial && Array.isArray(data.chapters) ? { chapters: data.chapters } : {}),
+      ...(tutorial && typeof data.srt === 'string' ? { srt: path.join(folder, data.srt) } : {}),
+      ...(tutorial && typeof data.chaptersMd === 'string' ? { chaptersMd: path.join(folder, data.chaptersMd) } : {}),
+    };
+  } catch {
+    // Not JSON, or not ours.
+    return null;
+  }
+}
+
 /**
- * Lists recorded runs, newest first, by reading the step logs under <root>/<subject>/<config>/. Only files that look
- * like Rasto logs (a "video" name and a "cases" list) are kept; anything else in those folders is ignored.
+ * Lists recorded runs, newest first, by reading the step logs under <root>/<subject>/<config>/, plus `extra` logs kept
+ * elsewhere (tutorials rendered to a chosen file). Only files that look like Rasto logs (a "video" name and a "cases"
+ * list) are kept; anything else in those folders is ignored.
  */
-export async function listHistory(root: string): Promise<HistoryEntry[]> {
+export async function listHistory(root: string, extra: string[] = []): Promise<HistoryEntry[]> {
   const entries: HistoryEntry[] = [];
+  const seen = new Set<string>();
   const subdirs = async (dir: string) =>
     (await fs.readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name));
 
@@ -304,34 +346,18 @@ export async function listHistory(root: string): Promise<HistoryEntry[]> {
       const files = await fs.readdir(configDir).catch(() => [] as string[]);
       for (const file of files.filter((f) => f.endsWith('.json'))) {
         const log = path.join(configDir, file);
-        try {
-          const data = JSON.parse(await fs.readFile(log, 'utf-8'));
-          if (typeof data.video !== 'string' || !Array.isArray(data.cases)) continue;
-          const video = path.join(configDir, data.video);
-          const stat = await fs.stat(video).catch(() => null);
-          const har = typeof data.network === 'object' && data.network?.har ? path.join(configDir, data.network.har) : undefined;
-          const harExists = har ? !!(await fs.stat(har).catch(() => null)) : false;
-          entries.push({
-            kind: data.kind === 'guide' ? 'guide' : undefined,
-            log,
-            video,
-            videoExists: !!stat,
-            bytes: stat?.size ?? 0,
-            subject: data.subject ?? path.basename(subjectDir),
-            config: data.config ?? path.basename(configDir),
-            startedAt: data.startedAt ?? '',
-            duration: data.duration ?? '',
-            overall: data.overall ?? '',
-            cases: data.cases,
-            ...(data.browserConsole ? { browserConsole: data.browserConsole } : {}),
-            ...(harExists ? { har, network: data.network } : {}),
-            clips: (Array.isArray(data.clips) ? (data.clips as SavedClip[]) : []).map((c) => ({ ...c, file: path.join(configDir, c.file) })),
-          });
-        } catch {
-          // Not JSON, or not ours.
+        const entry = await readHistoryEntry(log, subjectDir, configDir);
+        if (entry) {
+          entries.push(entry);
+          seen.add(path.resolve(log));
         }
       }
     }
+  }
+  for (const log of extra) {
+    if (seen.has(path.resolve(log))) continue;
+    const entry = await readHistoryEntry(log);
+    if (entry) entries.push(entry);
   }
   return entries.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
