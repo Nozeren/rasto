@@ -30,6 +30,10 @@ export interface FrameInfo {
   file: string;
   url: string;
   title: string;
+  /** Where the page's content is (the text and controls in view, in the main area if the page has one). */
+  content?: Box;
+  /** Boxes of the visible text and controls, so labels can be placed where they cover nothing. */
+  texts?: Box[];
   /** Milliseconds since the capture started. */
   t: number;
 }
@@ -136,7 +140,8 @@ export async function capture(
       const id = String(++count).padStart(4, '0');
       const file = path.join('frames', `${id}.png`);
       await fs.writeFile(path.join(dir, file), png);
-      frames[id] = { file, url: page.url(), title: await page.title().catch(() => ''), t: now() };
+      const layout = await pageLayout(page);
+      frames[id] = { file, url: page.url(), title: await page.title().catch(() => ''), t: now(), ...layout };
       lastHash = digest;
       lastId = id;
       return id;
@@ -333,10 +338,78 @@ async function settlePage(page: Page, network: Network): Promise<void> {
         Math.max(300, deadline - Date.now()),
       );
       await page.evaluate(() => document.fonts?.ready.then(() => undefined));
+      await waitForContent(page, deadline);
       return;
     } catch {
       // The page navigated while we watched it: watch the new one.
       await page.waitForLoadState('load', { timeout: 5000 }).catch(() => undefined);
     }
   }
+}
+
+/**
+ * Waits until the page shows real content: some visible text, nothing marked busy or looking like a spinner or a
+ * skeleton, and the content's extent the same twice in a row. A page that has finished loading its data can still
+ * be empty for a frame while it renders.
+ */
+async function waitForContent(page: Page, deadline: number): Promise<void> {
+  let previous = '';
+  while (Date.now() < Math.max(deadline, Date.now() + 300)) {
+    const state = await page
+      .evaluate(() => {
+        const busy = [...document.querySelectorAll('[aria-busy="true"], .spinner, .loading, .skeleton, [class*="spinner"], [class*="skeleton"]')].some((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+        });
+        const text = (document.body?.innerText ?? '').trim().length;
+        return { busy, text, extent: document.body ? document.body.scrollHeight + 'x' + document.querySelectorAll('*').length : '' };
+      })
+      .catch(() => ({ busy: true, text: 0, extent: '' }));
+    const key = `${state.text}|${state.extent}`;
+    if (!state.busy && state.text > 0 && key === previous) return;
+    previous = key;
+    await page.waitForTimeout(120);
+    if (Date.now() > deadline + 3000) return;
+  }
+}
+
+/** The content box and text boxes of what is in view now (CSS pixels of the viewport). */
+async function pageLayout(page: Page): Promise<{ content?: Box; texts?: Box[] }> {
+  return page
+    .evaluate(() => {
+      const vw = innerWidth;
+      const vh = innerHeight;
+      const leaves: DOMRect[] = [];
+      const visible = (el: Element) => {
+        const style = getComputedStyle(el);
+        return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0.05;
+      };
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node && leaves.length < 1500; node = walker.nextNode()) {
+        const el = node as Element;
+        const control = el.matches('input, textarea, select, button, img, svg, canvas, [role=img], [role=progressbar], progress');
+        const ownText = [...el.childNodes].some((child) => child.nodeType === 3 && (child.textContent ?? '').trim());
+        if (!control && !ownText) continue;
+        if (!visible(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
+        leaves.push(r);
+      }
+      const main = document.querySelector('main, [role=main]');
+      const area = main ? main.getBoundingClientRect() : new DOMRect(0, 0, vw, vh);
+      const inArea = leaves.filter((r) => r.left >= area.left - 1 && r.right <= area.right + 1 && r.top >= area.top - 1 && r.bottom <= area.bottom + 1);
+      const use = inArea.length ? inArea : leaves;
+      let content;
+      if (use.length) {
+        const x0 = Math.max(0, Math.min(...use.map((r) => r.left)));
+        const y0 = Math.max(0, Math.min(...use.map((r) => r.top)));
+        const x1 = Math.min(vw, Math.max(...use.map((r) => r.right)));
+        const y1 = Math.min(vh, Math.max(...use.map((r) => r.bottom)));
+        content = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      }
+      const round = (v: number) => Math.round(v);
+      const texts = leaves.slice(0, 600).map((r) => ({ x: round(r.left), y: round(r.top), w: round(r.width), h: round(r.height) }));
+      return { content, texts };
+    })
+    .catch(() => ({}));
 }

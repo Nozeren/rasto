@@ -16,18 +16,24 @@ import { hash } from './script';
 export const WIDTH = 1920;
 export const HEIGHT = 1080;
 
-/** Where the app sits in the frame: a window with a title bar, captions in the band below it. */
+/**
+ * Where the app sits in the frame: a large window with a slim title bar, filling most of the frame so the UI is as
+ * big as it can be. Captions are drawn over the bottom of the window, on a dark backing; the camera keeps what it
+ * frames above them (`captionZone`).
+ */
 export const LAYOUT = (() => {
-  // Exactly 16:9 like the page, so the whole-page view is a plain (pre-scaled) copy.
-  const content = { w: 1600, h: 900 };
-  const bar = 40;
+  // Exactly 16:9 like the page.
+  const content = { w: 1792, h: 1008 };
+  const bar = 32;
   const x = (WIDTH - content.w) / 2;
-  const top = 24;
+  const top = Math.round((HEIGHT - content.h - bar) / 2);
   return {
     window: { x, y: top, w: content.w, h: content.h + bar } as Rect,
     content: { x, y: top + bar, w: content.w, h: content.h } as Rect,
-    radius: 14,
-    captionCenterY: Math.round((top + bar + content.h + HEIGHT) / 2) + 2,
+    radius: 12,
+    /** Output pixels at the bottom of the content kept for captions. */
+    captionZone: 132,
+    captionBottom: top + bar + content.h - 26,
   };
 })();
 
@@ -63,7 +69,7 @@ html, body { background: transparent; font-family: Inter, sans-serif; color: ${C
 `;
 
 export interface CardSpec {
-  kind: 'intro' | 'part' | 'outro';
+  kind: 'intro' | 'part' | 'outro' | 'end';
   eyebrow: string;
   title: string;
   subtitle?: string;
@@ -112,23 +118,17 @@ export class Graphics {
   }
 
   /** The frame around the app: background, window shadow, title bar with the page's address. */
-  backdrop(url: string): Promise<Image> {
+  /** `address` is what the address bar shows (see displayUrl). */
+  backdrop(address: string): Promise<Image> {
     const { window: win, radius } = LAYOUT;
-    let address = url;
-    try {
-      const parsed = new URL(url);
-      address = parsed.host + (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search;
-    } catch {
-      // keep it as given
-    }
     return this.render(
       `<div id="shot" class="backdrop"><div class="win"><div class="bar"><i></i><i></i><i></i><div class="url">${escape(address)}</div></div><div class="page"></div></div></div>`,
       `.win { position: absolute; left: ${win.x}px; top: ${win.y}px; width: ${win.w}px; height: ${win.h}px; border-radius: ${radius}px;
           background: #fff; box-shadow: 0 30px 80px rgba(25,35,70,0.18), 0 8px 24px rgba(25,35,70,0.10), 0 0 0 1px rgba(0,0,0,0.06); overflow: hidden; }
-       .bar { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 16px; background: #fbfbfc; border-bottom: 1px solid #e6e6ea; position: relative; }
-       .bar i { width: 12px; height: 12px; border-radius: 50%; background: #dcdce1; }
-       .url { position: absolute; left: 50%; transform: translateX(-50%); min-width: 420px; max-width: 900px; padding: 5px 18px; border-radius: 8px;
-          background: #f0f0f3; color: ${COLORS.muted}; font-size: 15px; font-weight: 500; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`,
+       .bar { height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 14px; background: #fbfbfc; border-bottom: 1px solid #e6e6ea; position: relative; }
+       .bar i { width: 11px; height: 11px; border-radius: 50%; background: #dcdce1; }
+       .url { position: absolute; left: 50%; transform: translateX(-50%); min-width: 380px; max-width: 900px; padding: 3px 16px; border-radius: 7px;
+          background: #f0f0f3; color: ${COLORS.muted}; font-size: 14px; font-weight: 500; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`,
     );
   }
 
@@ -143,41 +143,50 @@ export class Graphics {
     const parts = (spec.parts ?? [])
       .map((title, i) => `<div class="chip ${i === spec.current ? 'now' : i < (spec.current ?? 0) ? 'done' : ''}"><b>${i + 1}</b>${escape(title)}</div>`)
       .join('');
-    const big = spec.kind === 'part';
-    return this.render(
-      `<div id="shot" class="backdrop"><div class="card ${spec.kind}">
-         <div class="eyebrow">${escape(spec.eyebrow)}</div>
-         <h1>${escape(spec.title)}</h1>
-         ${spec.subtitle ? `<p class="sub">${escape(spec.subtitle)}</p>` : ''}
-         ${spec.heading ? `<div class="heading">${escape(spec.heading)}</div>` : ''}
-         ${items ? `<ul>${items}</ul>` : ''}
-         ${parts ? `<div class="chips">${parts}</div>` : ''}
-       </div></div>`,
-      `.card { position: absolute; left: 200px; right: 200px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; }
-       .eyebrow { font-size: 22px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: ${COLORS.accent}; margin-bottom: 22px; }
-       h1 { font-size: ${big ? 92 : 76}px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.06; max-width: 1400px; }
-       .sub { margin-top: 22px; font-size: 30px; color: ${COLORS.muted}; font-weight: 500; }
-       .heading { margin-top: 64px; font-size: 21px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: ${COLORS.muted}; }
-       ul { list-style: none; padding: 0; margin-top: 22px; display: grid; gap: 16px; max-width: 1300px; }
-       li { display: flex; align-items: center; gap: 22px; font-size: 34px; font-weight: 500; background: rgba(255,255,255,0.85);
-            border: 1px solid #e3e3e8; border-radius: 16px; padding: 18px 26px; box-shadow: 0 1px 2px rgba(0,0,0,0.05), 0 6px 20px rgba(30,40,80,0.05); }
-       .mark { flex: none; width: 46px; height: 46px; border-radius: 50%; background: ${COLORS.accent}; color: #fff; display: grid; place-items: center; font-size: 22px; font-weight: 700; }
-       .chips { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 70px; }
-       .chip { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 600; color: ${COLORS.muted}; padding: 10px 20px 10px 10px;
-               border-radius: 999px; background: rgba(255,255,255,0.7); border: 1px solid #e3e3e8; }
-       .chip b { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: #e6e8ee; color: ${COLORS.muted}; font-size: 17px; }
+    const css = `
+       .eyebrow { font-size: 24px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: ${COLORS.accent}; margin-bottom: 24px; }
+       h1 { font-weight: 800; letter-spacing: -0.025em; line-height: 1.05; }
+       .sub { margin-top: 26px; font-size: 32px; color: ${COLORS.muted}; font-weight: 500; line-height: 1.35; }
+       .heading { font-size: 22px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: ${COLORS.muted}; margin-bottom: 20px; }
+       ul { list-style: none; padding: 0; display: grid; gap: 16px; }
+       li { display: flex; align-items: center; gap: 22px; font-size: 32px; line-height: 1.25; font-weight: 500; background: rgba(255,255,255,0.88);
+            border: 1px solid #e3e3e8; border-radius: 18px; padding: 20px 26px; box-shadow: 0 1px 2px rgba(0,0,0,0.05), 0 8px 24px rgba(30,40,80,0.06); }
+       .mark { flex: none; width: 48px; height: 48px; border-radius: 50%; background: ${COLORS.accent}; color: #fff; display: grid; place-items: center; font-size: 23px; font-weight: 700; }
+       .two { position: absolute; inset: 0 140px; display: grid; grid-template-columns: 1fr 1.05fr; gap: 100px; align-items: center; }
+       .two h1 { font-size: 84px; }
+       .center { position: absolute; inset: 0 160px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+       .center h1 { font-size: 104px; }
+       .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 70px; }
+       .chip { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; color: ${COLORS.muted}; padding: 10px 22px 10px 10px;
+               border-radius: 999px; background: rgba(255,255,255,0.75); border: 1px solid #e3e3e8; }
+       .chip b { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #e6e8ee; color: ${COLORS.muted}; font-size: 18px; }
        .chip.done b { background: #cfe0f5; color: ${COLORS.accent}; }
        .chip.now { color: #fff; background: ${COLORS.accent}; border-color: ${COLORS.accent}; box-shadow: 0 8px 24px rgba(0,96,192,0.28); }
-       .chip.now b { background: rgba(255,255,255,0.22); color: #fff; }`,
-    );
+       .chip.now b { background: rgba(255,255,255,0.22); color: #fff; }
+       .end .next { font-size: 30px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: ${COLORS.accent}; margin-bottom: 26px; }
+       .end h1 { font-size: 80px; max-width: 1500px; }
+       .end .done { margin-top: 56px; font-size: 28px; color: ${COLORS.muted}; font-weight: 500; }`;
+    let body: string;
+    if (spec.kind === 'part') {
+      body = `<div class="center"><div class="eyebrow">${escape(spec.eyebrow)}</div><h1>${escape(spec.title)}</h1>${parts ? `<div class="chips">${parts}</div>` : ''}</div>`;
+    } else if (spec.kind === 'end') {
+      body = `<div class="center end">${spec.heading ? `<div class="next">${escape(spec.heading)}</div>` : ''}<h1>${escape(spec.title)}</h1>${spec.subtitle ? `<div class="done">${escape(spec.subtitle)}</div>` : ''}</div>`;
+    } else {
+      // Title on the left, the list on the right; the list's heading appears with its first item.
+      body = `<div class="two"><div><div class="eyebrow">${escape(spec.eyebrow)}</div><h1>${escape(spec.title)}</h1>${spec.subtitle ? `<p class="sub">${escape(spec.subtitle)}</p>` : ''}</div>
+        <div>${spec.heading ? `<div class="heading" style="opacity:${shown > 0 ? 1 : 0}">${escape(spec.heading)}</div>` : ''}${items ? `<ul>${items}</ul>` : ''}</div></div>`;
+    }
+    return this.render(`<div id="shot" class="backdrop">${body}</div>`, css);
   }
 
   /** A caption line (or two), for the band under the window. */
   caption(text: string): Promise<Image> {
     return this.render(
-      `<div id="shot"><span>${escape(text)}</span></div>`,
-      `#shot { display: inline-block; max-width: 1420px; padding: 4px 8px; text-align: center; font-size: 31px; line-height: 1.32; font-weight: 500;
-          color: ${COLORS.text}; letter-spacing: -0.005em; text-wrap: balance; }`,
+      `<div id="shot"><div class="cap">${escape(text)}</div></div>`,
+      `#shot { display: inline-block; padding: 10px 14px 18px; }
+       .cap { max-width: 1560px; padding: 8px 26px 10px; border-radius: 14px; background: rgba(18, 20, 26, 0.78); text-align: center;
+          font-size: 44px; line-height: 1.28; font-weight: 500; color: #fff; letter-spacing: -0.005em; text-wrap: balance;
+          box-shadow: 0 6px 24px rgba(0,0,0,0.18); }`,
     );
   }
 
@@ -186,7 +195,7 @@ export class Graphics {
     return this.render(
       `<div id="shot"><div class="pill">${escape(text)}</div></div>`,
       `#shot { display: inline-block; padding: 14px 18px 22px; }
-       .pill { font-size: 23px; font-weight: 600; color: #fff; background: ${COLORS.accent}; padding: 10px 18px; border-radius: 12px; white-space: nowrap;
+       .pill { font-size: 26px; font-weight: 600; color: #fff; background: ${COLORS.accent}; padding: 10px 18px; border-radius: 12px; white-space: nowrap;
           box-shadow: 0 10px 26px rgba(0,60,140,0.30), 0 2px 6px rgba(0,0,0,0.12); }`,
     );
   }
@@ -203,14 +212,23 @@ export class Graphics {
     );
   }
 
+  /** A small chip, e.g. "Sped up 3×" while typing plays faster than real time. */
+  badge(text: string): Promise<Image> {
+    return this.render(
+      `<div id="shot"><div class="b">${escape(text)}</div></div>`,
+      `#shot { display: inline-block; padding: 12px 16px 20px; }
+       .b { font-size: 22px; font-weight: 600; color: #fff; background: rgba(18,20,26,0.72); padding: 7px 14px; border-radius: 10px; }`,
+    );
+  }
+
   /** The pointer: a classic arrow, tip at CURSOR_HOTSPOT. */
   cursor(): Promise<Image> {
     return this.render(
-      `<div id="shot"><svg width="32" height="40" viewBox="0 0 16 20"><path d="M1 1 L1 15.6 L4.6 12.3 L7.1 18.2 L9.6 17.1 L7.2 11.5 L12.1 11.3 Z" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg></div>`,
+      `<div id="shot"><svg width="48" height="60" viewBox="0 0 16 20"><path d="M1 1 L1 15.6 L4.6 12.3 L7.1 18.2 L9.6 17.1 L7.2 11.5 L12.1 11.3 Z" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg></div>`,
       `#shot { display: inline-block; padding: 8px 12px 14px 8px; } svg { display: block; filter: drop-shadow(0 3px 4px rgba(0,0,0,0.35)); }`,
     );
   }
 }
 
 /** Where the arrow's tip is in the cursor still. */
-export const CURSOR_HOTSPOT = { x: 8 + 2, y: 8 + 2 };
+export const CURSOR_HOTSPOT = { x: 8 + 3, y: 8 + 3 };

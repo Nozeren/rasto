@@ -45,7 +45,12 @@ export interface Script {
   slug: string;
   audience?: string;
   language?: string;
-  app: { baseUrl: string; viewport: [number, number]; setup?: Action[] };
+  /** Short line above the title on the intro card (default "Tutorial"). */
+  eyebrow?: string;
+  /** What to watch next, on the end card ("Next: report a bug from a failed test"). */
+  next?: string;
+  /** displayHost: the host shown in the video's address bar instead of the real one (e.g. rumo.example.com). */
+  app: { baseUrl: string; viewport: [number, number]; setup?: Action[]; displayHost?: string };
   intro: { say: string; learn: string[] };
   parts: Part[];
   outro: { say: string; recap: string[] };
@@ -120,7 +125,7 @@ export function hash(value: unknown): string {
  */
 export function captureKey(script: Script, baseUrl: string): string {
   return hash({
-    v: 2,
+    v: 3,
     baseUrl,
     viewport: script.app.viewport,
     setup: script.app.setup ?? [],

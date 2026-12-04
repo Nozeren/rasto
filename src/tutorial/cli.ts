@@ -3,6 +3,7 @@
  *
  *   npm run tutorial -- <script.json> [--stage capture|voice|compose|all] [--out <dir>] [--base-url <url>]
  *                       [--voice <piper voice or .onnx>] [--output <file.mp4>] [--force] [--from <s>] [--to <s>]
+ *                       [--display-host rumo.example.com] [--eyebrow "For new testers"] [--next "Report a bug"]
  *
  * Stages are cached in the work folder (default tutorial-output/<slug>/): capture is reused while the actions stay the
  * same, voice re-renders only sentences whose text changed, compose always re-renders from what is saved.
@@ -25,6 +26,9 @@ interface Args {
   force: boolean;
   from?: number;
   to?: number;
+  displayHost?: string;
+  eyebrow?: string;
+  next?: string;
 }
 
 function parse(argv: string[]): Args {
@@ -47,6 +51,9 @@ function parse(argv: string[]): Args {
     else if (arg === '--from') args.from = Number(value());
     else if (arg === '--to') args.to = Number(value());
     else if (arg === '--force') args.force = true;
+    else if (arg === '--display-host') args.displayHost = value();
+    else if (arg === '--eyebrow') args.eyebrow = value();
+    else if (arg === '--next') args.next = value();
     else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}`);
     else args.script = arg;
   }
@@ -65,7 +72,7 @@ async function main(): Promise<void> {
   if (args.stage === 'capture' || args.stage === 'all') await capture(script, out, baseUrl, { force: args.force, log });
   if (args.stage === 'voice' || args.stage === 'all') await voice(script, out, new PiperVoice(args.voice), { log });
   if (args.stage === 'compose' || args.stage === 'all') {
-    const result = await compose(script, out, { output: args.output, log, from: args.from, to: args.to });
+    const result = await compose(script, out, { output: args.output, log, from: args.from, to: args.to, displayHost: args.displayHost, eyebrow: args.eyebrow, next: args.next });
     log(`video ${result.video} (${result.duration.toFixed(1)} s, rendered in ${result.seconds.toFixed(0)} s)`);
     log(`captions ${result.srt}`);
     log(`chapters ${result.chapters}`);

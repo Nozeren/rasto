@@ -37,7 +37,7 @@ export interface ComposeResult {
 export async function compose(
   script: Script,
   outDir: string,
-  options: { output?: string; log?: (line: string) => void; from?: number; to?: number } = {},
+  options: { output?: string; log?: (line: string) => void; from?: number; to?: number; displayHost?: string; eyebrow?: string; next?: string } = {},
 ): Promise<ComposeResult> {
   const log = options.log ?? (() => undefined);
   const started = Date.now();
@@ -49,15 +49,19 @@ export async function compose(
     if (track.segments[segment.id]?.text !== segment.text) throw new Error(`the narration of "${segment.id}" changed: run the voice stage again`);
   }
 
-  const plan = buildPlan(script, timeline, track);
+  const plan = buildPlan(script, timeline, track, { eyebrow: options.eyebrow, next: options.next });
+  const host = options.displayHost ?? script.app.displayHost;
   await fs.writeFile(path.join(outDir, 'plan.json'), JSON.stringify(plan, null, 2));
   const output = path.resolve(options.output ?? path.join(outDir, `${script.slug}.mp4`));
   await fs.mkdir(path.dirname(output), { recursive: true });
   const base = output.replace(/\.mp4$/i, '');
   log(`compose: ${plan.duration.toFixed(1)} s, ${plan.shots.length} shots, ${plan.camera.length} camera moves`);
+  const longest = plan.silences.reduce((max, gap) => Math.max(max, gap.length), 0);
+  log(`compose: ${plan.silences.length} pause(s) over 1.2 s in the voice${plan.silences.length ? `, longest ${longest.toFixed(1)} s at ${plan.silences.find((gap) => gap.length === longest)?.at.toFixed(1)} s` : ''}`);
 
   // Text, cards and frame: rendered once by Chrome.
-  const art = await prepareGraphics(plan, timeline, outDir);
+  const address = (url: string) => displayUrl(url, host);
+  const art = await prepareGraphics(plan, timeline, outDir, address);
   log(`compose: graphics ready (${art.cards.size} cards, ${art.captions.size} captions)`);
 
   const audio = await prepareAudio(plan, outDir, log);
@@ -68,7 +72,7 @@ export async function compose(
   const meta = path.join(outDir, 'chapters.ffmeta');
   await fs.writeFile(meta, toFfmetadata(script, plan));
 
-  const renderer = new Renderer(plan, timeline, outDir, art);
+  const renderer = new Renderer(plan, timeline, outDir, art, address);
   const first = Math.max(0, Math.floor((options.from ?? 0) * FPS));
   const last = Math.min(Math.ceil(plan.duration * FPS), options.to !== undefined ? Math.ceil(options.to * FPS) : Infinity);
   const encoder = startEncoder(output, audio, meta, first / FPS);
@@ -104,16 +108,37 @@ interface Art {
   captions: Map<string, Image>;
   labels: Map<string, Image>;
   keys: Map<string, Image>;
+  badges: Map<string, Image>;
+}
+
+/**
+ * What the address bar shows: the display host instead of the real one (a local test server's 127.0.0.1:8092 looks
+ * unfinished), and long ids shortened to their first 8 characters.
+ */
+export function displayUrl(url: string, host?: string): string {
+  try {
+    const parsed = new URL(url);
+    const local = /^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(parsed.hostname);
+    const shown = host || (local ? 'app.example.com' : parsed.host);
+    const path = parsed.pathname
+      .split('/')
+      .map((part) => (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(part) || /^[0-9a-f]{20,}$/i.test(part) ? part.slice(0, 8) : part))
+      .join('/');
+    return shown + (path === '/' ? '' : path) + parsed.search;
+  } catch {
+    return url;
+  }
 }
 
 const cardKey = (spec: CardSpec) => JSON.stringify(spec);
 
-async function prepareGraphics(plan: Plan, timeline: Timeline, outDir: string): Promise<Art> {
+async function prepareGraphics(plan: Plan, timeline: Timeline, outDir: string, address: (url: string) => string): Promise<Art> {
   const graphics = await Graphics.open(outDir);
   try {
-    const art: Art = { cursor: await graphics.cursor(), backdrops: new Map(), cards: new Map(), captions: new Map(), labels: new Map(), keys: new Map() };
-    const urls = new Set(Object.values(timeline.frames).map((frame) => frame.url));
-    for (const url of urls) art.backdrops.set(url, await graphics.backdrop(url));
+    const art: Art = { cursor: await graphics.cursor(), backdrops: new Map(), cards: new Map(), captions: new Map(), labels: new Map(), keys: new Map(), badges: new Map() };
+    const addresses = new Set(Object.values(timeline.frames).map((frame) => address(frame.url)));
+    for (const shown of addresses) art.backdrops.set(shown, await graphics.backdrop(shown));
+    for (const badge of plan.badges) if (!art.badges.has(badge.text)) art.badges.set(badge.text, await graphics.badge(badge.text));
     for (const segment of plan.segments) {
       for (const card of segment.cards ?? []) art.cards.set(cardKey(card.spec), await graphics.card(card.spec));
     }
@@ -143,12 +168,43 @@ class Renderer {
   private readonly s0: number;
   private readonly accent = hexColor(COLORS.accent);
   private readonly ripple = hexColor(COLORS.accentBright);
+  private readonly labelSides = new Map<object, number>();
+
+  /** The part of the page area not under the captions. */
+  private safeArea(): Rect {
+    const c = LAYOUT.content;
+    return { x: c.x, y: c.y, w: c.w, h: c.h - LAYOUT.captionZone };
+  }
+
+  /** A clicked element lights up for a moment, so the click reads even without seeing the pointer. */
+  private drawPress(t: number, view: View, dst: Image): void {
+    for (const click of this.plan.clicks) {
+      const since = t - click.at;
+      if (since < 0 || since > 0.55 || !click.box) continue;
+      const rect = this.boxToScreen(click.box, view);
+      const k = since / 0.55;
+      const pad = 4;
+      drawHighlight(dst, { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 }, 8, this.ripple, 3, 0.9 * (1 - k) ** 1.5, 0, LAYOUT.content);
+    }
+  }
+
+  private drawBadge(t: number, dst: Image): void {
+    for (const badge of this.plan.badges) {
+      if (t < badge.start || t > badge.end) continue;
+      const image = this.art.badges.get(badge.text);
+      if (!image) continue;
+      const opacity = Math.min(1, (t - badge.start) / 0.15, (badge.end - t) / 0.2);
+      const c = LAYOUT.content;
+      drawSprite(dst, image, c.x + c.w - image.width - 16, c.y + 12, opacity);
+    }
+  }
 
   constructor(
     private readonly plan: Plan,
     private readonly timeline: Timeline,
     private readonly outDir: string,
     private readonly art: Art,
+    private readonly address: (url: string) => string,
   ) {
     this.s0 = LAYOUT.content.w / plan.page[0];
   }
@@ -192,7 +248,7 @@ class Renderer {
   private async renderApp(t: number, dst: Image): Promise<void> {
     const { shot, previous, k } = this.shotAt(t);
     const view = this.clampedView(evalMove(this.plan.camera, t, { cx: this.plan.page[0] / 2, cy: this.plan.page[1] / 2, z: 1 }));
-    const url = this.timeline.frames[k < 0.5 && previous ? previous : shot]?.url ?? '';
+    const url = this.address(this.timeline.frames[k < 0.5 && previous ? previous : shot]?.url ?? '');
     const key = `${shot}|${previous}|${k.toFixed(3)}|${view.cx.toFixed(2)}|${view.cy.toFixed(2)}|${view.z.toFixed(4)}|${url}`;
     if (key !== this.appKey) {
       const backdrop = this.art.backdrops.get(url) ?? [...this.art.backdrops.values()][0];
@@ -208,8 +264,10 @@ class Renderer {
       this.appKey = key;
     }
     dst.data.set(this.appLayer.data);
+    this.drawPress(t, view, dst);
     this.drawCallout(t, shot, view, dst);
     this.drawKey(t, dst);
+    this.drawBadge(t, dst);
     this.drawCursor(t, view, dst);
   }
 
@@ -283,7 +341,8 @@ class Renderer {
   private drawCallout(t: number, shot: string, view: View, dst: Image): void {
     for (const callout of this.plan.callouts) {
       if (t < callout.start || t > callout.end) continue;
-      const box = callout.boxes[shot] ?? Object.values(callout.boxes)[0];
+      // Only where the shown state has the element: a box from another state would point at the wrong place.
+      const box = callout.boxes[shot];
       if (!box) continue;
       const fadeIn = easeInOut(Math.min(1, (t - callout.start) / 0.35));
       const fadeOut = Math.min(1, (callout.end - t) / 0.25);
@@ -296,7 +355,14 @@ class Renderer {
       if (!label) continue;
       const content = LAYOUT.content;
       const lift = (1 - fadeIn) * 10;
-      const { x: lx, y: ly } = placeLabel(ring, label, content);
+      // Where the label goes is decided once per callout (on the settled camera), then follows the element.
+      let side = this.labelSides.get(callout);
+      if (side === undefined) {
+        const texts = (this.timeline.frames[shot]?.texts ?? []).map((r) => this.boxToScreen(r, view));
+        side = chooseLabelSide(ring, label, this.safeArea(), texts);
+        this.labelSides.set(callout, side);
+      }
+      const { x: lx, y: ly } = labelPosition(side, ring, label, this.safeArea());
       drawSprite(dst, label, lx, ly - lift, opacity, 1, content);
     }
   }
@@ -341,7 +407,7 @@ class Renderer {
       if (since >= 0) {
         const p = this.toScreen(click, view);
         const k = since / 0.6;
-        drawRing(dst, p.x, p.y, 10 + 34 * easeInOut(k), 3, this.ripple, 0.75 * (1 - k), since < 0.15 ? 0.35 * (1 - since / 0.15) : 0);
+        drawRing(dst, p.x, p.y, 14 + 46 * easeInOut(k), 4.5, this.ripple, 0.9 * (1 - k), since < 0.18 ? 0.4 * (1 - since / 0.18) : 0);
       }
       press = Math.min(press, 1 - 0.14 * Math.max(0, 1 - Math.abs(since) / 0.12));
     }
@@ -356,27 +422,61 @@ class Renderer {
     const caption = this.plan.captions[index];
     const image = this.art.captions.get(caption.text);
     if (!image) return;
-    const opacity = Math.min(1, (t - caption.start) / 0.12, (caption.end - t) / 0.12 + 0.0001);
-    drawSprite(this.out, image, Math.round(WIDTH / 2 - image.width / 2), Math.round(LAYOUT.captionCenterY - image.height / 2), Math.max(0, opacity));
+    const opacity = Math.min(1, (t - caption.start) / 0.06, (caption.end - t) / 0.1 + 0.0001);
+    drawSprite(this.out, image, Math.round(WIDTH / 2 - image.width / 2), Math.round(LAYOUT.captionBottom - image.height + 18), Math.max(0, opacity));
   }
 }
 
 /**
- * Where a callout's label goes: above the highlighted element if there is room, else beside it (right, then left),
- * else below. Beside beats below because what an action reveals (a menu, a list of results) usually opens below it.
- * The label image has padding for its shadow, hence the overlaps of a few pixels.
+ * Where a callout's label goes, as a side of the highlighted element: above, below, right or left of it, centred
+ * or aligned to an edge. The label must not touch the element and must stay in the page area above the captions;
+ * among those places, the one covering the least text wins (ties: the order below, above first).
  */
-function placeLabel(ring: Rect, label: Image, content: Rect): Point {
-  const fits = (x: number, y: number) => x >= content.x && y >= content.y && x + label.width <= content.x + content.w && y + label.height <= content.y + content.h;
-  const centerX = Math.max(content.x + 4, Math.min(content.x + content.w - label.width - 4, ring.x + ring.w / 2 - label.width / 2));
-  const middleY = ring.y + ring.h / 2 - label.height / 2 + 4;
-  const candidates: Point[] = [
-    { x: centerX, y: ring.y - label.height + 12 },
-    { x: ring.x + ring.w - 6, y: middleY },
-    { x: ring.x - label.width + 6, y: middleY },
-    { x: centerX, y: ring.y + ring.h - 10 },
-  ];
-  return candidates.find((c) => fits(c.x, c.y)) ?? candidates[candidates.length - 1];
+const LABEL_SIDES = ['above', 'above-left', 'above-right', 'right', 'left', 'below', 'below-left', 'below-right'] as const;
+
+function labelPosition(side: number, ring: Rect, label: Image, area: Rect): Point {
+  const gap = 2; // the label image carries ~14 px of shadow padding
+  const cx = ring.x + ring.w / 2 - label.width / 2;
+  const above = ring.y - label.height + gap + 4;
+  const below = ring.y + ring.h - gap - 8;
+  const middle = ring.y + ring.h / 2 - label.height / 2 + 4;
+  let p: Point;
+  switch (LABEL_SIDES[side]) {
+    case 'above': p = { x: cx, y: above }; break;
+    case 'above-left': p = { x: ring.x - 14, y: above }; break;
+    case 'above-right': p = { x: ring.x + ring.w - label.width + 14, y: above }; break;
+    case 'right': p = { x: ring.x + ring.w - gap - 4, y: middle }; break;
+    case 'left': p = { x: ring.x - label.width + gap + 4, y: middle }; break;
+    case 'below': p = { x: cx, y: below }; break;
+    case 'below-left': p = { x: ring.x - 14, y: below }; break;
+    default: p = { x: ring.x + ring.w - label.width + 14, y: below };
+  }
+  // Slide along the edge to stay inside the area.
+  return { x: Math.max(area.x + 2, Math.min(area.x + area.w - label.width - 2, p.x)), y: Math.max(area.y + 2, Math.min(area.y + area.h - label.height - 2, p.y)) };
+}
+
+function chooseLabelSide(ring: Rect, label: Image, area: Rect, texts: Rect[]): number {
+  // The pill inside the label image (without its shadow padding).
+  const pill = (p: Point): Rect => ({ x: p.x + 16, y: p.y + 12, w: label.width - 34, h: label.height - 34 });
+  const overlap = (a: Rect, b: Rect) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  let best = 0;
+  let bestScore = Infinity;
+  LABEL_SIDES.forEach((_, side) => {
+    const box = pill(labelPosition(side, ring, label, area));
+    // Covering the element itself is never acceptable.
+    let score = overlap(box, ring) > 0 ? 1e9 : 0;
+    for (const text of texts) {
+      // Text inside the element is part of the element, already counted.
+      if (text.x >= ring.x && text.y >= ring.y && text.x + text.w <= ring.x + ring.w && text.y + text.h <= ring.y + ring.h) continue;
+      score += overlap(box, text);
+    }
+    score += side * 50; // a slight preference for the earlier places
+    if (score < bestScore) {
+      bestScore = score;
+      best = side;
+    }
+  });
+  return best;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -409,6 +509,7 @@ async function prepareAudio(plan: Plan, outDir: string, log: (line: string) => v
     const offset = Math.round(clip.at * rate);
     for (let i = 0; i < clip.samples.length && offset + i < track.length; i++) track[offset + i] += clip.samples[i];
   }
+  addUiSounds(track, rate, plan.sounds);
   const raw = path.join(outDir, 'narration.raw.wav');
   await fs.writeFile(raw, wavBytes(track, rate));
   const target = `I=${LOUDNESS.I}:TP=${LOUDNESS.TP}:LRA=${LOUDNESS.LRA}`;
@@ -421,6 +522,29 @@ async function prepareAudio(plan: Plan, outDir: string, log: (line: string) => v
   ]);
   log(`compose: narration ${measured.input_i} LUFS -> ${LOUDNESS.I} LUFS`);
   return normalised;
+}
+
+/**
+ * Quiet UI sounds, synthesised (no sound files to license): a click is a short soft tick with a low body, a key tap a
+ * shorter, quieter tick. Deterministic: the "randomness" of the noise comes from a fixed seed per event.
+ */
+function addUiSounds(track: Float32Array, rate: number, sounds: Plan['sounds']): void {
+  sounds.forEach((sound, n) => {
+    const start = Math.round(sound.at * rate);
+    const length = Math.round((sound.kind === 'click' ? 0.05 : 0.025) * rate);
+    const level = sound.kind === 'click' ? 0.09 : 0.035;
+    let seed = 1234567 + n * 7919;
+    let low = 0;
+    for (let i = 0; i < length && start + i < track.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const noise = seed / 0x3fffffff - 1;
+      low += 0.35 * (noise - low); // soften the noise
+      const time = i / rate;
+      const envelope = Math.exp(-time * (sound.kind === 'click' ? 90 : 160));
+      const body = sound.kind === 'click' ? 0.6 * Math.sin(2 * Math.PI * 180 * time) : 0;
+      track[start + i] += level * envelope * (low + body);
+    }
+  });
 }
 
 function startEncoder(output: string, audio: string, meta: string, offset: number) {

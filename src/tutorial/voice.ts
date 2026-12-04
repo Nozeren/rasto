@@ -20,7 +20,7 @@ export interface VoiceEngine {
 }
 
 export const PIPER_HOME = process.env.RASTO_PIPER_HOME || path.join(os.homedir(), 'apps', 'piper');
-export const DEFAULT_VOICE = 'en_US-lessac-high';
+export const DEFAULT_VOICE = 'en_US-ryan-high';
 
 /** Piper TTS (offline, free), run from its venv under ~/apps/piper with a model from ~/apps/piper/voices. */
 export class PiperVoice implements VoiceEngine {
