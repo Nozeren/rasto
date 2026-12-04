@@ -8,15 +8,14 @@
 **Rasto records your manual tests as evidence: a short video with the current test step on screen, a log of every
 step, and one report file to send to a developer. No video editing.**
 
-For manual testers and QA leads who need to show what they tested, where, and what happened. A free desktop app for
-macOS, Windows and Linux; it runs on your computer and sends nothing anywhere unless you set up TestRail or Rumo.
-*Rasto* is Portuguese for "trail".
+For manual testers and QA leads who need to show what they tested, where, and what happened. Unlike a plain screen
+recorder, Rasto knows which step of the test you are on: the step is in the video, its time is in the log, and a
+failure comes with the errors just before it. A free desktop app for macOS, Windows and Linux.
 
-[![CI](https://github.com/Nozeren/rasto/actions/workflows/ci.yml/badge.svg)](https://github.com/Nozeren/rasto/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Nozeren/rasto)](https://github.com/Nozeren/rasto/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+**Status:** early (version 0.x). Known limits: the builds are unsigned, there is no Intel Mac build,
+and on Linux the recording bar isn't hidden from whole-screen recordings ([platform notes](docs/platforms.md)).
 
-[Install](#install) · [Quick start](#quick-start) · [What you get back](#what-you-get-back) ·
+[Install](#install) · [Quick start](#quick-start) · [Privacy](#privacy) ·
 [Developers and AI agents](#for-developers-and-ai-agents) · [Docs](#docs)
 
 ![A recording made by Rasto: the current step on the label, clicks and typing shown, then PASSED and FAILED](docs/demo.gif)
@@ -30,225 +29,143 @@ macOS, Windows and Linux; it runs on your computer and sends nothing anywhere un
 - **A step log** with the time of every step. The steps are also chapters and subtitles of the MP4.
 - **One report to send.** An `.html` file that opens with what went wrong and the errors just before it, then the
   video beside every step. It opens offline in any browser.
-- **What the browser saw** (Chrome or Edge): console errors under each step, the network as a `.har` file with secrets
-  removed, clicks and typing in the video, password and card fields blurred.
+- **What the browser saw** (Chrome or Edge, optional): console errors under each step, the network log as a `.har`
+  file with secrets removed, clicks and typing in the video, password and card fields blurred.
 - **Cases from where you keep them:** pasted steps, a `.feature` file, or TestRail, with results posted back.
 
 ![The report: what went wrong first, then the video beside the steps](docs/screenshots/report.png)
+
+## Privacy
+
+- **Local.** Rasto runs on your computer, has no account and no telemetry. It sends data only to the TestRail or Rumo
+  (a BDD test management app) you set up, when you post to them.
+- **Secrets in the network log** (cookies, tokens, passwords, API keys, card numbers) are replaced with `REDACTED`.
+- **Blur is best effort.** In browser-tab recordings, the password, card, bank and ID fields Rasto recognises are
+  pixelated. Fields with neutral names, embedded payment forms and window recordings are not. Record test accounts
+  and test cards, and watch a video before you share it.
+- **The browser's debugging port**, needed only for the browser extras, lets any program on your computer control
+  that browser. Use a separate browser profile for testing.
+- **Remote control** for scripts is off by default and listens only on your computer, with a token only you can read.
+
+Details: [Browser](docs/browser.md#sensitive-fields), [Security](SECURITY.md).
 
 ## Install
 
 Download the file for your computer from the [latest release](https://github.com/Nozeren/rasto/releases/latest).
 There is nothing else to install.
 
-| OS | File | First launch |
-|---|---|---|
-| macOS (Apple silicon) | `Rasto-0.2.0-arm64.dmg` | Drag **Rasto** into **Applications**. macOS blocks it once: right-click Rasto → **Open** → **Open** (or System Settings → Privacy & Security → **Open Anyway**). |
-| Windows | `Rasto.Setup.0.2.0.exe` | Run the installer. If SmartScreen warns, **More info** → **Run anyway**. Start Rasto from the Start menu. |
-| Linux | `Rasto-0.2.0.AppImage` | `chmod +x Rasto-0.2.0.AppImage && ./Rasto-0.2.0.AppImage` |
+- **Windows:** the `.exe`. Run the installer; if SmartScreen warns, **More info** → **Run anyway**. Start Rasto from
+  the Start menu.
+- **macOS** (Apple silicon): the `.dmg`. Drag **Rasto** into **Applications**. macOS blocks it once: right-click Rasto
+  → **Open** → **Open**. Your first recording asks for **Screen Recording** permission; allow it, then quit and reopen
+  Rasto.
+- **Linux:** the `.AppImage`. `chmod +x` it and run it. Under Wayland, recording a window can give no picture; Rasto
+  says so, and recording a [browser tab](docs/browser.md#window-or-browser-tab) works instead.
 
-The builds are not signed with a paid developer certificate, which is why each OS warns once. There is no Intel Mac
-build yet; on an Intel Mac, [run from source](docs/development.md).
-
-On macOS, the first recording asks for **Screen Recording** permission (step ② in the app links to the setting); allow
-it, then quit and reopen Rasto. Windows and Linux ask for nothing. More in [Platform notes](#platform-notes).
-
-**Newer than the release:** 0.2.0 (October 2026) doesn't have Send to Rumo, AI video tutorials, the Claude skills and
-plugin, the accessibility work or the improved blur yet. For those,
-[run from source](docs/development.md#run-from-source) until the next release.
+The builds aren't signed with a paid developer certificate, which is why macOS and Windows warn once.
 
 ## Quick start
 
-Your first recording, in about two minutes. You need only Rasto and the app you want to test, open in any browser.
+Your first recording, in about two minutes. To try it without your own app, open
+`https://the-internet.herokuapp.com/login` in your browser, a public practice site for testers.
 
-1. **Load a test case.** In **① Cases**, click **paste steps** and paste a test, then **Use these steps**:
+1. **Load a test.** In Rasto's first screen, **① Cases**, click **paste steps**, paste these three lines and click
+   **Use these steps**:
 
    ```gherkin
-   Given I open the sign-in page
-   When I sign in with a test account
-   Then I see my home page
+   Given I open the-internet.herokuapp.com/login
+   When I sign in as tomsmith with the password SuperSecretPassword!
+   Then I see "You logged into a secure area!"
    ```
 
-   This is [Gherkin](https://cucumber.io/docs/gherkin/reference/), plain sentences that start with Given (the
-   starting point), When (what you do) and Then (what you should see). Write your own the same way, one step per line.
-   The same test is in [`examples/first-test.feature`](examples/first-test.feature), and a full `.feature` file or a
-   TestRail case loads here too. Click **Next**.
-2. **Pick what to record.** In **② What to record**, click the card of your browser window. The **Preview** shows
-   exactly what the video will look like, step label included. Click **Next**.
-3. **Name it.** In **③ Save to**, set **Subject** (what you test, e.g. `login`) and **Config** (where, e.g.
-   `staging_chrome`). The video goes to `~/Desktop/<subject>/<config>/` and the full file name is shown. Click
-   **● Start recording**.
-4. **Test.** After a 3-second countdown the main window hides and a small bar, the HUD, stays on top (it isn't in the
-   video). Switch to your browser, do the first step, then press the hotkey for **Next step**. At the end, press
-   **Pass** or **Fail**: the recording stops by itself.
+   Each line is a step: Given (the starting point), When (what you do), Then (what you should see). Write your own
+   tests the same way; the words don't have to match anything. Click **Next** (bottom right).
 
-   | Do | macOS | Windows / Linux |
+   <img src="docs/screenshots/cases.png" width="640" alt="① Cases: a test loaded, with its steps, and the queue">
+2. **Pick what to record.** In **② What to record**, click the card of your browser window. The preview shows the
+   video as it will look, step label included. Click **Next**.
+3. **Save to.** In **③ Save to**, the defaults are fine for a first try. The video goes to your Desktop folder
+   (`C:\Users\<you>\Desktop` on Windows, `~/Desktop` on macOS and Linux), in two folders named by **Subject** and
+   **Config**. Click **● Start recording**.
+4. **Test.** After a 3-second countdown, Rasto's window hides and a small bar stays on top (it isn't in the video).
+   Step 1 is on the label. Switch to your browser and do it, then press **Next step** to move to step 2, and so on.
+   On the last step, once you've checked it, press **Pass** or **Fail**: that closes the test and, as it is the only
+   one, stops the recording.
+
+   | | Windows / Linux | macOS |
    |---|---|---|
-   | Next / previous step | ⌃⌥→ / ⌃⌥← | Ctrl+Alt+Right / Left |
-   | Pause / resume (paused time isn't recorded) | ⌃⌥P | Ctrl+Alt+P |
-   | Close the case: Pass / Fail / Blocked | ⌃⌥1 / ⌃⌥2 / ⌃⌥3 | Ctrl+Alt+1 / 2 / 3 |
-   | Add a note to the step on screen | ⌃⌥N | Ctrl+Alt+N |
+   | Next step | Ctrl+Alt+Right | ⌃⌥→ |
+   | Pass / Fail | Ctrl+Alt+1 / Ctrl+Alt+2 | ⌃⌥1 / ⌃⌥2 |
 
-   ![The recording HUD: timer, case, current step and the Pass / Fail / Blocked buttons](docs/screenshots/hud.png)
-5. **Send it.** The Done screen shows the result. **Show in folder** shows the files; send the `.html` report.
+   The bar has the same buttons. All hotkeys: [Using Rasto](docs/using-rasto.md#hotkeys).
+5. **Send the report.** The Done screen shows the result. **Show in folder** opens the folder with the files. The
+   `.html` report is one file: attach it to the bug ticket, an email or a chat message, and it opens in any browser.
+   It holds videos up to 25 MB; with a longer one, send the `.mp4` too.
 
-The whole flow, with queues, Examples rows, Background steps and History, is in [Using Rasto](docs/using-rasto.md).
+   <img src="docs/screenshots/done.png" width="640" alt="Done: the saved file and each case's result; the warning sign means a case failed">
 
-## Words used here
-
-- **Case:** one test, written as steps. In a `.feature` file a case is a **Scenario**, and `@C101` above it is its id.
-- **Scenario Outline** and **Examples row:** a scenario with placeholders and a table; each row is one case
-  (`C101 · Guest`).
-- **Background:** steps every scenario of a file starts with, such as signing in. You can leave them out of the video.
-- **Recording:** one video and its files. It can hold several cases, recorded one after another from the **queue**.
-- **TestRail run:** TestRail's list of tests to work through; Rasto can post each case's result to one.
-- **Subject** and **Config:** the two folder levels recordings are saved under (`checkout/staging_chrome`).
-- **Guide:** not a test but a how-to video, from a Markdown file with numbered steps.
+Next: [record several cases and post them to TestRail](docs/testrail-and-rumo.md#recipe-record-several-cases-and-post-them-to-testrail),
+or read [Using Rasto](docs/using-rasto.md) for queues, Examples rows, Background steps, notes and History.
 
 ## What you get back
 
 ```
-~/Desktop/checkout/staging_chrome/
+Desktop/checkout/staging_chrome/
   03_C101-C102_fail.mp4       the video: steps as chapters and subtitles
   03_C101-C102_fail.html      the report: send this one
   03_C101-C102_fail.json      the step log: each step with its time, notes, console errors
-  03_C101-C102_fail.har       the network, when that option is on
+  03_C101-C102_fail.har       the network log, when that option is on
   03_C101-C102_fail/          a clip per case, and the last 20 s before each Fail
 ```
 
-The report holds the video (up to 25 MB; send the `.mp4` with a longer one), the step log and the `.har`. Nothing is
-lost if Rasto crashes: the video is written to disk as it is recorded and offered on the next start.
-
-**🕘 History** (top right) lists every recording, with each case's result. Play one inside Rasto, click a step to jump
-to it, and unfold a step for the clicks, console errors and failed requests during it.
-
-![History: the steps of a failed case, unfolded to its clicks, typing, console errors and the failed request](docs/screenshots/history-steps.png)
-
-File names, the step log, clips, the report and compression: [Recordings](docs/recordings.md).
-
-## Window or browser tab
-
-Rasto records a **window** (or a whole screen) of any app, or a **browser tab** read straight from Chrome or Edge.
-Start with a window; switch to a tab when you want the extras.
-
-| | Window or screen | Browser tab |
-|---|---|---|
-| Works with | any browser or desktop app | Chrome or Edge started with a debugging port |
-| Address bar in the video | yes | no, the page only (URLs are in the `.har`) |
-| Clicks and typing shown on the label | no | yes |
-| Password and card fields blurred | no | yes, best effort |
-| Console errors and network `.har` | yes, when the browser has a debugging port | yes |
-| HUD and countdown | yes | no: use the hotkeys |
-| Headless browser, nothing on screen | no | yes |
-
-How to start the browser with a debugging port, and what each option does: [Browser](docs/browser.md).
+Files are named by number, case ids (from `@C101` tags or TestRail) and overall result. **🕘 History** (top right)
+lists every recording; play one inside Rasto and jump to any step. More: [Recordings](docs/recordings.md).
 
 ## Optional extras
 
-- **TestRail:** load cases and runs, and post each result with its clip, step log and `.har`
-  ([TestRail](docs/testrail.md)).
-- **Rumo:** send a saved recording to a Rumo project as a run, from the Done screen ([Rumo](docs/testrail.md#rumo)).
-- **Guides:** how-to videos from a Markdown list of steps, with title and part cards
-  ([Guides](docs/guides-and-tutorials.md#guides)).
-- **Scripts and AI agents:** below.
+- **TestRail:** load cases and runs, and post each result with its clip and logs
+  ([TestRail and Rumo](docs/testrail-and-rumo.md)).
+- **Rumo**, a BDD test management app: send a saved recording to a Rumo project as a run
+  ([TestRail and Rumo](docs/testrail-and-rumo.md#rumo)).
+- **Browser extras:** console, network, clicks and blur, by recording a Chrome or Edge tab ([Browser](docs/browser.md)).
+- **Guides:** how-to videos from a Markdown list of steps ([Guides](docs/guides.md)).
 
 ## For developers and AI agents
 
-Everything the app does can be driven from a script or an agent. Setup, once:
+Everything the app does can be driven from a script or an agent, with Rasto open and **⚙ Settings → Recording →
+Remote control** on.
 
-1. Clone this repository: the CLI, the MCP server and the skills live in it (the Claude plugin needs no clone).
-   Tutorials, evidence and frames need Rasto [from source](docs/development.md#run-from-source) until the next
-   release.
-2. In Rasto, turn on **⚙ Settings → Recording → Remote control** and keep Rasto open.
+- **Claude:** two skills teach a Claude agent to record test runs, turn a failure into a bug report, check a video for
+  secrets before it is shared, and make tutorials. Install them with the MCP server as a plugin, no clone needed:
+  `/plugin install rasto --marketplace Nozeren/rasto` ([Claude and other MCP clients](docs/claude.md)).
+- **AI video tutorials:** an agent writes a lesson script; Rasto performs it in a hidden Chrome, voices it with an
+  offline voice and edits a narrated video with zoom, cursor, callouts and captions ([Tutorials](docs/tutorials.md)).
+- **CLI and HTTP API** for scripts, in this repository ([Remote control](docs/remote-control.md)).
+- **pytest-bdd:** a plugin records every browser scenario with the step label following the test
+  ([pytest-bdd](docs/pytest-bdd.md)).
 
-**CLI.** `bin/rasto-remote.js`, plain Node:
-
-```bash
-alias rasto-remote="node path/to/rasto/bin/rasto-remote.js"
-rasto-remote record checkout.feature --tab localhost:3000   # record a tab, no screen needed
-rasto-remote next                                           # next | previous | pause | pass | fail | blocked | stop
-rasto-remote status
-```
-
-**HTTP API.** The CLI's API on `127.0.0.1`, with a token from Rasto's `remote.json`: routes and a `curl` example in
-[Remote control](docs/remote-control.md).
-
-**Claude.** Rasto has no AI of its own; a Claude agent drives it through the MCP server, and two skills teach it to
-record test runs, turn a failure into a bug report, check a video for secrets before it is shared, and make tutorials:
-
-```bash
-rasto-remote integration install claude     # MCP server + skills for Claude Code
-```
-
-Or as a plugin: `/plugin install rasto --marketplace Nozeren/rasto`. Then ask *"Record this test with Rasto:
-checkout.feature, in the localhost:3000 tab"* ([Claude](docs/claude.md)).
-
-**AI video tutorials.** An agent writes a lesson script; Rasto performs it in a hidden Chrome, voices it with an
-offline voice (Piper) and edits a narrated video with zoom, cursor, callouts, captions and chapters. Check and render
-from **① Cases** too ([Guides and tutorials](docs/guides-and-tutorials.md#ai-video-tutorials)).
-
-![A frame of a rendered tutorial: a callout on the Background step, the cursor and the caption](docs/screenshots/tutorial-callout.jpg)
-
-**pytest-bdd.** A pytest plugin records every browser scenario, the step label following the running step, closed as
-pass, fail or blocked ([pytest-bdd](docs/pytest-bdd.md)):
-
-```bash
-PYTHONPATH=path/to/rasto/integrations/pytest pytest -p pytest_rasto --rasto
-```
-
-## Privacy and safety
-
-- **Local.** Rasto runs on your computer, has no account and no telemetry. It sends data only to the TestRail or Rumo
-  you set up, when you post to them.
-- **Secrets in the network log** (cookies, tokens, passwords, API keys, card numbers by name) are replaced with
-  `REDACTED` unless you choose to keep them.
-- **Blur is best effort.** In tab recordings, fields Rasto recognises (passwords, card, bank and ID numbers) and
-  anything marked `data-rasto-blur` are pixelated in the video. Fields with neutral names, embedded payment forms and
-  window recordings are not. Record test accounts and test cards, and watch a video before you share it.
-- **Typing** in password and secret-looking fields shows as `••••••` on the label and in the log.
-- **Remote control** is off by default, listens only on this computer, and needs a token only your user can read.
-- **Credentials** for TestRail and Rumo are stored encrypted with the system keychain.
-
-Details: [Browser](docs/browser.md#sensitive-fields).
-
-## Platform notes
-
-| | macOS | Windows | Linux |
-|---|---|---|---|
-| Download | `.dmg`, Apple silicon | installer `.exe` | `.AppImage` |
-| Permission | Screen Recording, then reopen Rasto | none | none |
-| HUD kept out of the video | yes | yes | no: record a window, not the whole screen |
-| Window recording | yes | yes | under Wayland a window can give no picture; Rasto says so, record a browser tab instead |
-| Saved credentials | Keychain | system keychain | needs a secret service (GNOME Keyring, KWallet) |
-
-Hotkeys are global, so they work while your browser has focus; change them in ⚙ Settings → Hotkeys. Without a saved
-TestRail login, Rasto started from a terminal uses the `TESTRAIL_URL`, `TESTRAIL_USERNAME` (or `TESTRAIL_EMAIL`) and
-`TESTRAIL_API_KEY` variables. Rasto runs as a single instance: opening it again brings the running one forward. The
-app follows the system's light or dark theme, works from the keyboard and with screen readers, and respects reduced
-motion.
+Rasto has no AI of its own; the agent brings it.
 
 ## Docs
 
 | Doc | For |
 |---|---|
-| [Using Rasto](docs/using-rasto.md) | The full flow: cases, queue, step label, hotkeys, HUD, notes, History, Settings |
+| [Using Rasto](docs/using-rasto.md) | Words used, the full flow, queue, step label, hotkeys, notes, History, Settings |
 | [Recordings](docs/recordings.md) | File names, step log, chapters, the report, clips, how a video is saved |
-| [Browser](docs/browser.md) | Debugging port, console, network, tab and headless recording, blur, clicks and typing |
-| [TestRail and Rumo](docs/testrail.md) | Access, loading cases, posting results, sending to Rumo |
-| [Guides and tutorials](docs/guides-and-tutorials.md) | Markdown guides, AI video tutorials, Piper setup, `npm run tutorial` |
+| [Browser](docs/browser.md) | Window or tab, debugging port, console, network, headless, blur, clicks and typing |
+| [Platform notes](docs/platforms.md) | macOS, Windows and Linux differences |
+| [TestRail and Rumo](docs/testrail-and-rumo.md) | Access, a recipe, loading cases, posting results, sending to Rumo |
+| [Guides](docs/guides.md) | How-to videos from Markdown |
+| [Tutorials](docs/tutorials.md) | AI video tutorials, Piper and Chrome setup, `npm run tutorial` |
 | [Remote control](docs/remote-control.md) | CLI and HTTP API |
-| [Claude](docs/claude.md) | MCP tools, skills, plugin |
+| [Claude and MCP](docs/claude.md) | Plugin, skills, MCP tools and their parameters |
 | [pytest-bdd](docs/pytest-bdd.md) | Recording automated scenarios |
-| [Development](docs/development.md) | Running from source, builds, screenshots, CI and releases |
+| [Development](docs/development.md) | Running from source, builds, screenshots, releases |
 
-Rasto can also be opened from [thumbdeck](thumbdeck/README.md).
-
-## Contributing
+## Contributing and security
 
 Bug reports and ideas are welcome in [Issues](https://github.com/Nozeren/rasto/issues); attach the recording's report
-if you have one, after checking it for anything private. To work on the code, start with
-[Development](docs/development.md).
+if you have one, after checking it for anything private. To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
+For a security problem, see [SECURITY.md](SECURITY.md).
 
-## License
-
-[MIT](LICENSE)
+*Rasto* is Portuguese for "trail". [MIT](LICENSE) licensed.
