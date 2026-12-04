@@ -4,7 +4,8 @@ Companion to [video-tutorials.md](video-tutorials.md). Code: `src/tutorial/`. Ru
 
 ```bash
 npm run tutorial -- tutorials/rumo-first-run/script.json \
-  [--stage capture|voice|compose|all] [--base-url http://127.0.0.1:8092] [--output video.mp4] [--force] [--from 30 --to 60]
+  [--stage capture|voice|compose|all] [--base-url http://127.0.0.1:8092] [--output video.mp4] [--force] [--from 30 --to 60] \
+  [--voice en_US-lessac-high] [--display-host rumo.example.com] [--eyebrow "…"] [--next "…"]
 ```
 
 Work folder: `tutorial-output/<slug>/` (git-ignored). The video gets a `.srt` and a `.chapters.md` next to it;
@@ -23,7 +24,9 @@ Rumo needs a fresh instance per recording: `tools/tutorial/fresh-rumo.sh 8092`.
 ## Choices, and why
 
 **Capture stills of settled states, not a live recording.** After each action the runner waits until no request is
-in flight and the DOM has been still for 250 ms, then takes a screenshot at 2x (3840x2160). Typing gets one still
+in flight, the DOM has been still for 250 ms and the page shows content (some text, no spinner or `aria-busy`, the same
+layout twice in a row), then takes a screenshot at 2x (3840x2160). With each still it records where the page's
+content is and the boxes of its visible text, for the camera and for placing labels. Typing gets one still
 per character. The edit then decides how long each state stays on screen. Loading never shows, a slow machine gives
 the same video as a fast one, and a zoomed-in shot stays sharp. The cost: animations inside the app (a menu sliding
 open) become a short cross-fade.
@@ -41,26 +44,42 @@ a hash of their HTML. That gives real typography (Inter, the font Rumo uses, fro
 shadows, in Rasto's look: calm greys, the `--accent` blue, rounded cards.
 
 **Pacing comes from the narration.** Each sentence is voiced separately, so the time of every word is known
-(proportionally within its sentence). An action lands just after the narration says its verb ("click", "type",
-"press") or the name in its locator. Actions the narration doesn't mention are spread across it. Actions wait for each
-other. A step lasts `max(narration, actions)` plus beats: 0.45 s before the voice, about 1 s to see the result of the
-last action, and a short tail. An action followed by `waitFor` goes straight to the loaded state. The camera zooms
-(about 1 s, eased, zoom interpolated in log space) to what the step uses: it stays put when the next target is
-already in view, pulls out when the page changes, and ends each part on the whole page. A zoom never goes past 1.8x
-and shows at least 1.6x the target's width and 2.4x its height, so the target is never cropped.
+(proportionally within its sentence). An action lands just after the narration says its verb ("click", "tick",
+"type", "press") or the name in its locator. Actions the narration doesn't mention are spread across it. Actions wait for each
+other, also across steps, so the next step can start talking while the last result settles. A step lasts until both its
+voice and its actions are done, plus short beats (0.4 s lead, 0.5 s to see a result). Typing takes at most 1.3 s,
+with a "Sped up" chip when that is faster than real typing. An action followed by `waitFor` goes straight to the loaded
+state. `plan.json` lists every pause in the voice over 1.2 s.
 
-**Voice: Piper `en_US-lessac-high`, length scale 1.15.** We compared five voices on the same tutorial paragraph:
-lessac-high, ryan-high, cori-high (en_GB), hfc_female-medium and northern_english_male-medium. Samples are in
-`~/projects/rasto-video-preview/production/voices/`. All five were checked with a speech recogniser (faster-whisper
-small.en) as an objective intelligibility measure: every voice was transcribed word for word, and lessac-high had the
-highest mean word confidence (0.90). It is also the "high" quality model trained on expressive read speech, and the
-voice most often recommended as Piper's most natural. A person still has to listen and choose: ryan-high (male US)
-and cori-high (female UK) are close. Use `--voice en_US-ryan-high` to switch. The narration is mixed onto one track
-and normalised to -16 LUFS / -1.5 dBTP with two-pass `loudnorm`. To use a cloud voice, implement `VoiceEngine`
-(`id` and `synthesize(text, wav)`) in `voice.ts`.
+**The camera always frames a subject.** It never sits on the whole app at its smallest. In order of preference the
+subject is:
+1. what the step is about to use (all its targets together when they fit a real zoom);
+2. the step's callout;
+3. what the last action made appear;
+4. the page's content (the text and controls in its main area), at 1.15x to 1.5x.
+
+The camera moves there (eased, 0.85 s, zoom interpolated in log space) just before the narration starts, again when the
+page changes, and stays put while the next target is already well in view. The whole subject plus a margin is kept
+inside the frame and above the captions. When it can't fit, the camera zooms less: a subject is never cropped. Zoom
+tops out at 1.8x.
+
+**Voice: Piper `en_US-ryan-high` (the owner's choice), length scale 1.15.** We compared five voices on the same
+tutorial paragraph: lessac-high, ryan-high, cori-high (en_GB), hfc_female-medium and northern_english_male-medium.
+Samples are in `~/projects/rasto-video-preview/production/voices/`. As an objective intelligibility measure, a speech
+recogniser (faster-whisper small.en) transcribed all five word for word. Mean word confidence: lessac 0.90, ryan 0.90,
+cori 0.88. Use `--voice` to switch: only the voice is redone, the capture is kept. The narration is mixed with quiet,
+synthesised click and key sounds, then normalised to -16 LUFS / -1.5 dBTP with two-pass `loudnorm`. To use a cloud
+voice, implement `VoiceEngine` (`id` and `synthesize(text, wav)`) in `voice.ts`.
 
 ## Layout
 
-The app is shown in a window (title bar with the page's address) at 1600x900 on a soft background, so the burned-in
-captions sit in the band below it and never cover the UI. Cards use the full frame. Chapters are embedded in the MP4
-and written to `<name>.chapters.md` for the YouTube description.
+- **App window:** 1792x1008 with a slim title bar, filling most of the 1920x1080 frame.
+- **Address bar:** shows `app.displayHost` (or `--display-host`, else `app.example.com` for a local server), with long
+  ids shortened.
+- **Captions:** over the bottom of the window, one sentence per cue on a dark backing, 44 px. The camera keeps its
+  subject above them.
+- **Callout labels:** go where they cover the least text and never the element itself.
+- **Clicks:** a 1.5x cursor, a ripple, and a brief light on the clicked element.
+- **Cards:** intro and recap in two columns (title left, list right, items appearing as they are spoken), a part card
+  per chapter, and a 5 s end card with `next`.
+- **Chapters:** embedded in the MP4 and written to `<name>.chapters.md` for the YouTube description.

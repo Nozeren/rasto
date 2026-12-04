@@ -96,7 +96,7 @@ const NAV_FADE = 0.3;
 const SMALL_FADE = 0.15;
 /** Typing on screen: natural speed, and the longest it may take (longer text plays faster). */
 const TYPE_CPS = 14;
-const TYPE_MAX = 1.3;
+const TYPE_MAX = 1.0;
 const CAMERA_MOVE = 0.85;
 const MAX_ZOOM = 1.8;
 /** Framing a whole page's content: never below MIN_FRAME_ZOOM (the app must not sit small), never above 1.5. */
@@ -471,7 +471,9 @@ export function buildPlan(script: Script, timeline: Timeline, track: VoiceTrack,
       if (cueIndex < 0 && words) {
         words.lastIndex = searchFrom;
         const match = words.exec(lower);
-        if (match) {
+        // "save" belongs to a later "Save" button, not to this action.
+        const later = step.do.slice(i + 1).some((other) => (targetName(actionTarget(other)) ?? '').includes(match?.[0] ?? '\u0000'));
+        if (match && !later) {
           cueIndex = Math.min(lower.length, match.index + match[0].length + 6);
           cue = `word "${match[0]}"`;
         }
@@ -518,7 +520,7 @@ export function buildPlan(script: Script, timeline: Timeline, track: VoiceTrack,
       // In a text field, point at its right part: the pointer must not cover what is typed.
       const point = { x: box.x + (done.kind === 'fill' ? Math.max(box.w * 0.82, box.w - 40) : box.w / 2), y: box.y + box.h / 2 };
       const distance = Math.hypot(point.x - cursor.x, point.y - cursor.y) * baseScale(page);
-      const glide = Math.min(0.9, Math.max(0.4, 0.3 + distance / 1600));
+      const glide = Math.min(0.9, Math.max(0.32, 0.25 + distance / 1600));
       let land = Math.max(cueTime, free + glide, cameraReady + 0.1);
       // The target must be in view: if it isn't, the camera goes there while the pointer glides.
       if (!showsComfortably(view, box, page)) {
@@ -543,7 +545,7 @@ export function buildPlan(script: Script, timeline: Timeline, track: VoiceTrack,
       if (done.kind === 'fill' && done.typing) {
         const length = done.typing[done.typing.length - 1].chars || 1;
         const perChar = Math.min(1 / TYPE_CPS, TYPE_MAX / length);
-        const typeStart = land + 0.3;
+        const typeStart = land + 0.2;
         for (const typed of done.typing) {
           const at = typed.chars === 0 ? land + 0.1 : typeStart + typed.chars * perChar;
           show(at, typed.frame, typed.chars === 0 ? SMALL_FADE : 0);
@@ -557,7 +559,10 @@ export function buildPlan(script: Script, timeline: Timeline, track: VoiceTrack,
         return;
       }
       show(land + 0.15, done.after, done.urlChanged ? NAV_FADE : SMALL_FADE);
-      free = land + 0.15 + (done.after !== (done.hover ?? done.before) ? RESULT_BEAT : 0.3);
+      // A run of clicks close together (ticking steps one by one) keeps a brisk rhythm; otherwise a beat to see the result.
+      const nextBox = actions[i + 1]?.kind === 'click' ? actions[i + 1].box : undefined;
+      const quick = !done.urlChanged && nextBox && Math.hypot(nextBox.x - box.x, nextBox.y - box.y) < 300;
+      free = land + 0.15 + (quick ? 0.15 : done.after !== (done.hover ?? done.before) ? RESULT_BEAT : 0.3);
       afterChange(done, i, land + 0.15);
     });
 
@@ -582,7 +587,8 @@ export function buildPlan(script: Script, timeline: Timeline, track: VoiceTrack,
       cameraReady = look({ box: calloutBox, content: false }, Math.max(free - RESULT_BEAT + 0.2, start));
     }
 
-    const end = Math.max(voice.end + TAIL, free - 0.1, cameraReady + 0.3);
+    // The next step may start talking while the camera finishes settling on this step's result.
+    const end = Math.max(voice.end + TAIL, free - 0.15, cameraReady - 0.35);
 
     if (step.callout) {
       const boxes = cap.calloutBoxes;
