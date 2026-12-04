@@ -427,7 +427,7 @@
     }
   ],
   "outro": {
-    "say": "That's your first test run. You opened a project, started a run from a tag, and recorded a pass and a fail with a note. Next time, it's the same three moves.",
+    "say": "That's your first test run. You opened a project, started a run from a tag, and recorded a pass and a fail with a note. Next time, it's the same: pick the tests, mark each step, and save.",
     "recap": [
       "A project is one product; features are its areas; scenarios are the tests, written as steps",
       "A run is one round of testing; pick its tests with a tag like @smoke",
