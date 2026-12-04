@@ -815,7 +815,7 @@ const PICTURE_TIMEOUT_MS = 4000;
 function noPicture(name: string): string {
   const linux = navigator.userAgent.includes('Linux');
   return `No picture is coming from "${name}", so nothing would be recorded.`
-    + (linux ? ' On Linux with Wayland, screen sharing can fail like this: record the browser tab instead (a Chrome started with --remote-debugging-port; see the README, "Browser").' : ' Pick it again, or another window.');
+    + (linux ? ' On Linux with Wayland, screen sharing can fail like this: record the browser tab instead (a Chrome started with --remote-debugging-port; see docs/browser.md at github.com/Nozeren/rasto).' : ' Pick it again, or another window.');
 }
 
 /** Resolves true as soon as the window shows a picture, false after `ms` without one. */
