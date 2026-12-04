@@ -236,7 +236,7 @@ type RumoSaveResult = { ok: true; info: RumoInfo; project?: string } | { ok: fal
 type RumoPostResult = { ok: true; runUrl: string; recorded: number; unmatched: string[] } | { ok: false; error: string };
 
 interface HistoryEntry {
-  kind?: 'guide';
+  kind?: 'guide' | 'tutorial';
   log: string;
   video: string;
   videoExists: boolean;
@@ -251,6 +251,10 @@ interface HistoryEntry {
   har?: string;
   network?: { har: string; requests: number; failed: number };
   clips: SavedClip[];
+  /** A tutorial's chapters, captions and chapters .md. */
+  chapters?: { at: number; title: string }[];
+  srt?: string;
+  chaptersMd?: string;
 }
 
 interface HistoryStep {
@@ -271,7 +275,44 @@ interface HistoryRequest {
   failed: boolean;
 }
 
+/** A tutorial check or render, as the progress line shows it (tutorialjobs.ts). */
+interface TutorialJob {
+  job: string;
+  kind: 'check' | 'render';
+  title?: string;
+  script: string;
+  state: 'queued' | 'running' | 'done' | 'error';
+  stage: string;
+  progress: number;
+  error?: string;
+  result?: Record<string, unknown>;
+}
+
+interface TutorialScriptInfo {
+  ok: true;
+  script: string;
+  title: string;
+  slug: string;
+  baseUrl: string;
+  parts: { title: string; steps: number }[];
+}
+
+interface TutorialStepCheck {
+  id: string;
+  status: 'ok' | 'error' | 'skipped';
+  error?: string;
+  url?: string;
+  screenshot?: string;
+  warnings?: string[];
+  callout?: { target: string; found: boolean; matches: number };
+}
+
 interface RecorderApi {
+  tutorialOpen(): Promise<TutorialScriptInfo | (Failure & { canceled?: boolean }) | { ok: false; canceled: true }>;
+  tutorialCheck(script: string, baseUrl?: string): Promise<{ ok: boolean; error?: string; summary?: string; steps?: TutorialStepCheck[]; setup?: { status: string; error?: string }; folder?: string }>;
+  tutorialRender(script: string, baseUrl?: string): Promise<{ ok: true; job: string } | Failure>;
+  onTutorialJob(callback: (job: TutorialJob) => void): void;
+  onHistoryChanged(callback: () => void): void;
   historyList(): Promise<HistoryEntry[]>;
   historyNetwork(har: string): Promise<{ ok: true; requests: HistoryRequest[] } | Failure>;
   historyReport(log: string): Promise<{ ok: true; report: string } | Failure>;

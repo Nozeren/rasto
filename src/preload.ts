@@ -46,6 +46,15 @@ contextBridge.exposeInMainWorld('recorder', {
   setPreferences: (preferences: unknown) => ipcRenderer.invoke('set-preferences', preferences),
   reveal: (filePath: string) => ipcRenderer.invoke('reveal', filePath),
   historyList: () => ipcRenderer.invoke('history-list'),
+  tutorialOpen: () => ipcRenderer.invoke('tutorial-open'),
+  tutorialCheck: (script: string, baseUrl?: string) => ipcRenderer.invoke('tutorial-check', script, baseUrl),
+  tutorialRender: (script: string, baseUrl?: string) => ipcRenderer.invoke('tutorial-render', script, baseUrl),
+  onTutorialJob: (callback: (job: unknown) => void) => {
+    ipcRenderer.on('tutorial-job', (_event, job) => callback(job));
+  },
+  onHistoryChanged: (callback: () => void) => {
+    ipcRenderer.on('history-changed', () => callback());
+  },
   historyNetwork: (har: string) => ipcRenderer.invoke('history-network', har),
   historyReport: (log: string) => ipcRenderer.invoke('history-report', log),
   copyText: (text: string) => ipcRenderer.invoke('copy-text', text),

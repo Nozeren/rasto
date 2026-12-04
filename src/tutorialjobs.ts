@@ -208,11 +208,10 @@ interface RenderResult {
 async function writeTutorialLog(result: RenderResult): Promise<string> {
   const log = result.video.replace(/\.mp4$/i, '') + '.json';
   const { summary } = result;
-  // Steps as History shows them: each with its chapter (part) and time.
-  const chapterAt = (time: number) => [...summary.chapters].reverse().find((chapter) => chapter.at <= time + 0.01)?.title ?? '';
-  const steps = summary.steps.map((step, index) => ({
+  // Steps as History shows them: the step id and its narration, at its time in the video.
+  const steps = summary.steps.map((step) => ({
     at: formatTime(step.start * 1000),
-    step: `${chapterAt(step.start)} ${index + 1}/${summary.steps.length}`,
+    step: step.id,
     text: result.narration.find((said) => said.id === step.id)?.say ?? step.id,
     id: step.id,
   }));

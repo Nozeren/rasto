@@ -62,7 +62,8 @@ html, body { height: 100%; margin: 0; }
 
 body {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  /* The tutorial progress line (row 2) takes no room while hidden. */
+  grid-template-rows: auto auto 1fr auto;
   overflow: hidden;
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg);
@@ -409,3 +410,26 @@ button:active:not(:disabled) { transform: translateY(0.5px); }
   .chip.note { color: #fde68a; }
   .hr-extras li.note .text { color: #fde68a; }
 }
+
+/* Tutorial jobs: the progress line under the top bar, the script card in ① Cases, chapters in History. */
+.topbar { grid-row: 1; }
+main { grid-row: 3; }
+.actionbar { grid-row: 4; }
+.job-line { grid-row: 2; display: flex; align-items: center; gap: 12px; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 13px; }
+.job-line[data-state="error"] .job-text { color: var(--danger); }
+.job-line[data-state="done"] .job-text { color: var(--pass); }
+.job-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-line progress { flex: 1 1 160px; max-width: 360px; }
+.job-percent { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); min-width: 4ch; }
+.tutorial-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.tutorial-form { margin: 0; }
+.tutorial-check { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.tutorial-check ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; }
+.tutorial-check li[data-status="error"] { color: var(--fail); }
+.tutorial-check li[data-status="skipped"] { color: var(--muted); }
+.tutorial-check .warn { color: var(--blocked); }
+.pill[data-result="tutorial"] { background: rgba(59, 130, 246, 0.15); color: var(--accent); }
+.hr-chapters { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.hr-chapter { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; text-align: left; padding: 5px 8px; font-size: 13px; border: none; background: none; border-radius: 6px; }
+.hr-chapter:hover { background: var(--surface-2); }
+.hr-chapter .at { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }

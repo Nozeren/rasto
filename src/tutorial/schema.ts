@@ -1,7 +1,7 @@
 /**
  * The script.json format, as an agent needs it to write one: every field, what the engine does with it, and one small
  * complete example. Served by GET /tutorial/schema (rasto_tutorial_schema). Keep it in step with script.ts, plan.ts and
- * capture.ts: a test checks that the example loads.
+ * capture.ts; the example must pass loadScript.
  */
 import type { Script } from './script';
 

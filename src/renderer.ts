@@ -435,7 +435,7 @@ function currentCase(): ActiveCase | null {
 function renderCaseCard(): void {
   const card = $<HTMLDivElement>('case-card');
   $<HTMLDivElement>('cases-empty').hidden =
-    !!loadedFeature || !$<HTMLDivElement>('run-box').hidden || !$<HTMLDivElement>('paste-box').hidden;
+    !!loadedFeature || !$<HTMLDivElement>('run-box').hidden || !$<HTMLDivElement>('paste-box').hidden || !$<HTMLDivElement>('tutorial-card').hidden;
   card.hidden = !loadedFeature;
   if (!loadedFeature) return;
 
@@ -1974,7 +1974,7 @@ function renderHistoryList(): void {
 
   const shown = historyEntries.filter((e) => {
     const haystack = [e.subject, e.config, e.video, ...e.cases.map((c) => `${c.id} ${c.row ?? ''} ${c.title}`)].join(' ').toLowerCase();
-    const kindOk = !kind || (kind === 'guide') === (e.kind === 'guide');
+    const kindOk = !kind || (kind === 'run' ? !e.kind : e.kind === kind);
     const resultOk = !result || e.overall === result || e.cases.some((c) => c.result === result);
     return (!text || haystack.includes(text)) && kindOk && resultOk;
   });
@@ -2004,6 +2004,7 @@ function renderHistoryList(): void {
     );
     const cases = el('div', 'run-cases');
     if (entry.kind === 'guide') cases.append(resultPill('guide', 'GUIDE'), resultPill(entry.overall), el('span', 'hint', entry.cases[0]?.title ?? ''));
+    else if (entry.kind === 'tutorial') cases.append(resultPill('tutorial', 'TUTORIAL'), el('span', 'hint', entry.cases[0]?.title ?? ''));
     else entry.cases.forEach((c) => cases.appendChild(resultPill(c.result, `${c.id}${c.row ? ` · ${c.row}` : ''}`)));
     card.append(top, el('div', 'run-file', entry.video.split(/[\\/]/).pop() ?? entry.video), cases);
     card.addEventListener('click', () => selectRun(entry));
@@ -2028,11 +2029,12 @@ function selectRun(entry: HistoryEntry): void {
   else video.removeAttribute('src');
   $<HTMLButtonElement>('hr-show').disabled = !entry.videoExists;
   $<HTMLButtonElement>('hr-report').disabled = !entry.videoExists;
-  // A guide's steps come from its .md file, not from TestRail.
-  $<HTMLButtonElement>('hr-load').hidden = entry.kind === 'guide';
+  // A guide's steps come from its .md file, not from TestRail; a tutorial from its script.
+  $<HTMLButtonElement>('hr-load').hidden = entry.kind === 'guide' || entry.kind === 'tutorial';
 
   renderEvidence(entry, null);
   renderClips(entry);
+  renderChapters(entry);
   showPlaying(entry, null);
   renderHistorySteps(entry, null);
   // The requests come from the .har: read it after the rest is shown, and only use it if this run is still selected.
@@ -2105,6 +2107,24 @@ function renderClips(entry: HistoryEntry): void {
   }
 }
 
+/** A tutorial's chapters (its parts), each jumping the video there. */
+function renderChapters(entry: HistoryEntry): void {
+  const list = $<HTMLDivElement>('hr-chapters');
+  list.innerHTML = '';
+  const chapters = entry.chapters ?? [];
+  $<HTMLDivElement>('hr-chapters-box').hidden = !chapters.length;
+  for (const chapter of chapters) {
+    const button = el('button', 'hr-chapter');
+    button.type = 'button';
+    const minutes = Math.floor(chapter.at / 60);
+    const clock = `${minutes}:${String(Math.floor(chapter.at % 60)).padStart(2, '0')}`;
+    button.append(el('span', 'at', clock), el('span', '', chapter.title));
+    button.setAttribute('aria-label', `${chapter.title}, at ${clock}`);
+    button.addEventListener('click', () => jumpTo(entry, chapter.at));
+    list.appendChild(button);
+  }
+}
+
 /** Says when a clip is playing instead of the whole recording, with the way back. */
 function showPlaying(entry: HistoryEntry, clip: SavedClip | null): void {
   const box = $<HTMLDivElement>('hr-playing');
@@ -2172,7 +2192,8 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
     if (c !== lastCase) {
       lastCase = c;
       const head = el('div', 'hr-case');
-      head.append(resultPill(c.result), el('span', '', entry.kind === 'guide' ? 'Guide' : `${c.id}${c.row ? ` · ${c.row}` : ''}`), el('span', 'hint', c.title));
+      const label = entry.kind === 'guide' ? 'Guide' : entry.kind === 'tutorial' ? 'Tutorial' : `${c.id}${c.row ? ` · ${c.row}` : ''}`;
+      head.append(resultPill(c.result), el('span', '', label), el('span', 'hint', c.title));
       steps.appendChild(head);
     }
     const row = el('button', 'hr-step');
@@ -2766,6 +2787,139 @@ window.recorder.onRemoteCommand(async (request) => {
 });
 
 window.recorder.onRecordingLost(recordingLost);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tutorials: a script.json opened in ① Cases (Check, Render), and the progress line of a check or render, whether it
+// was started here or by an agent over the remote API.
+
+let tutorialScript: TutorialScriptInfo | null = null;
+
+function renderTutorialCard(): void {
+  const card = $<HTMLDivElement>('tutorial-card');
+  card.hidden = !tutorialScript;
+  renderCaseCard();
+  if (!tutorialScript) return;
+  $<HTMLDivElement>('tutorial-title').textContent = tutorialScript.title;
+  $<HTMLDivElement>('tutorial-path').textContent = tutorialScript.script;
+  const steps = tutorialScript.parts.reduce((sum, part) => sum + part.steps, 0);
+  $<HTMLDivElement>('tutorial-parts').textContent = `${plural(tutorialScript.parts.length, 'part')}, ${plural(steps, 'step')}: ${tutorialScript.parts.map((p) => p.title).join(' · ')}`;
+  $<HTMLInputElement>('tutorial-base').value = tutorialScript.baseUrl;
+  $<HTMLDivElement>('tutorial-check-result').hidden = true;
+}
+
+function tutorialBase(): string | undefined {
+  const value = $<HTMLInputElement>('tutorial-base').value.trim();
+  return value && value !== tutorialScript?.baseUrl ? value : undefined;
+}
+
+function setTutorialBusy(busy: boolean): void {
+  $<HTMLButtonElement>('tutorial-check').disabled = busy;
+  $<HTMLButtonElement>('tutorial-render').disabled = busy;
+}
+
+$<HTMLButtonElement>('open-tutorial').addEventListener('click', async () => {
+  const result = await window.recorder.tutorialOpen();
+  if (!result.ok) {
+    if ('error' in result && result.error) setStatus(result.error, 'error');
+    return;
+  }
+  tutorialScript = result;
+  renderTutorialCard();
+  setStatus(`Opened the tutorial script "${result.title}". Check it, then render it.`, 'ok');
+  $<HTMLButtonElement>('tutorial-check').focus();
+});
+
+$<HTMLButtonElement>('tutorial-check').addEventListener('click', async () => {
+  if (!tutorialScript) return;
+  const box = $<HTMLDivElement>('tutorial-check-result');
+  setTutorialBusy(true);
+  setStatus('Checking the script: every step in a hidden Chrome…');
+  try {
+    const result = await window.recorder.tutorialCheck(tutorialScript.script, tutorialBase());
+    box.innerHTML = '';
+    box.hidden = false;
+    if (result.ok === false && !result.steps) {
+      box.append(el('div', 'notice', result.error ?? 'The check failed.'));
+      setStatus(`Check failed: ${result.error ?? ''}`, 'error');
+      return;
+    }
+    box.append(el('b', '', result.summary ?? ''));
+    if (result.setup?.status === 'error') box.append(el('div', 'notice', `Setup failed: ${result.setup.error}`));
+    const list = el('ol');
+    for (const step of result.steps ?? []) {
+      const item = el('li');
+      item.dataset.status = step.status;
+      const mark = step.status === 'ok' ? '✓' : step.status === 'error' ? '✗' : '–';
+      item.append(document.createTextNode(`${mark} ${step.id}${step.status === 'skipped' ? ' (skipped)' : ''}${step.error ? `: ${step.error}` : ''}`));
+      for (const warning of step.warnings ?? []) item.append(el('div', 'warn', warning));
+      list.append(item);
+    }
+    box.append(list);
+    if (result.folder) box.append(el('div', 'hint', `Screenshots: ${result.folder}`));
+    setStatus(result.ok ? `Check passed. ${result.summary ?? ''}` : `Check found a problem. ${result.summary ?? ''}`, result.ok ? 'ok' : 'error');
+  } finally {
+    setTutorialBusy(false);
+  }
+});
+
+$<HTMLButtonElement>('tutorial-render').addEventListener('click', async () => {
+  if (!tutorialScript) return;
+  const result = await window.recorder.tutorialRender(tutorialScript.script, tutorialBase());
+  if (!result.ok) setStatus(`Could not start the render: ${result.error}`, 'error');
+  else setStatus('Rendering in the background; the line at the top shows how far it is.', 'ok');
+});
+
+const STAGE_LABEL: Record<string, string> = {
+  queued: 'waiting for the job before it',
+  check: 'checking the steps',
+  capture: 'capturing the app',
+  voice: 'recording the narration',
+  compose: 'editing the video',
+};
+
+let lastJobAnnounced = '';
+let finishedRender: TutorialJob | null = null;
+
+window.recorder.onTutorialJob((job) => {
+  const line = $<HTMLDivElement>('job-line');
+  const percent = Math.round(job.progress * 100);
+  const title = job.title ? `“${job.title}”` : 'the tutorial';
+  line.hidden = false;
+  line.dataset.state = job.state;
+  let text: string;
+  if (job.state === 'error') text = `${job.kind === 'check' ? 'Check' : 'Render'} of ${title} failed: ${job.error ?? ''}`;
+  else if (job.state === 'done') {
+    const length = job.result?.plan && typeof job.result.plan === 'object' ? (job.result.plan as { length?: number }).length : undefined;
+    text = job.kind === 'check' ? `Checked ${title}.` : `Rendered ${title}${length ? ` (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, '0')})` : ''}.`;
+  } else text = `${job.kind === 'check' ? 'Checking' : 'Rendering'} ${title}: ${STAGE_LABEL[job.stage] ?? job.stage}`;
+  $<HTMLSpanElement>('job-text').textContent = text;
+  const bar = $<HTMLProgressElement>('job-progress');
+  bar.hidden = job.state === 'done' || job.state === 'error';
+  bar.value = job.progress;
+  $<HTMLSpanElement>('job-percent').textContent = bar.hidden ? '' : `${percent}%`;
+  finishedRender = job.state === 'done' && job.kind === 'render' && job.result?.video ? job : null;
+  $<HTMLButtonElement>('job-open').hidden = !finishedRender;
+  $<HTMLButtonElement>('job-dismiss').hidden = job.state === 'running' || job.state === 'queued';
+  // Screen readers hear the changes of stage and the end, not every percent.
+  const said = `${job.job}:${job.state}:${job.stage}`;
+  if (said !== lastJobAnnounced) {
+    lastJobAnnounced = said;
+    announce(text);
+  }
+});
+
+$<HTMLButtonElement>('job-dismiss').addEventListener('click', () => {
+  $<HTMLDivElement>('job-line').hidden = true;
+});
+$<HTMLButtonElement>('job-open').addEventListener('click', async () => {
+  const video = finishedRender?.result?.video;
+  await openHistory();
+  const entry = historyEntries.find((e) => e.video === video);
+  if (entry) selectRun(entry);
+});
+window.recorder.onHistoryChanged(() => {
+  if (view === 'history') void openHistory();
+});
 
 window.recorder.onCompressProgress(({ fraction, preset }) => {
   $<HTMLProgressElement>('progress').value = fraction;

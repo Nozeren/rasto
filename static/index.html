@@ -22,6 +22,14 @@
     </div>
   </header>
 
+  <div id="job-line" class="job-line" hidden>
+    <span id="job-text" class="job-text"></span>
+    <progress id="job-progress" max="1" value="0" aria-labelledby="job-text"></progress>
+    <span id="job-percent" class="job-percent" aria-hidden="true"></span>
+    <button id="job-open" type="button" class="link" hidden>Open in History</button>
+    <button id="job-dismiss" type="button" class="link" hidden>Dismiss</button>
+  </div>
+
   <main>
     <!-- ① Cases -->
     <section class="view" data-view="cases">
@@ -35,6 +43,29 @@
           <div class="search-alt">
             or <button id="open-feature" type="button" class="link">open a .feature file or a guide (.md)</button>
             · <button id="toggle-paste" type="button" class="link">paste steps</button>
+            · <button id="open-tutorial" type="button" class="link">open a tutorial script (.json)</button>
+          </div>
+
+          <div id="tutorial-card" class="card" hidden>
+            <div class="card-head">
+              <div>
+                <div class="case-id">Tutorial script</div>
+                <div id="tutorial-title" class="card-title"></div>
+                <div id="tutorial-path" class="hint tutorial-path"></div>
+              </div>
+            </div>
+            <div id="tutorial-parts" class="hint"></div>
+            <div class="form tutorial-form">
+              <label for="tutorial-base">App URL</label>
+              <input id="tutorial-base" type="url" spellcheck="false" autocomplete="off" aria-describedby="tutorial-base-hint">
+              <span></span>
+              <span id="tutorial-base-hint" class="hint">Check and Render drive this app in a hidden Chrome and change its data: render from a fresh instance.</span>
+            </div>
+            <div class="card-actions">
+              <button id="tutorial-check" type="button">Check</button>
+              <button id="tutorial-render" type="button" class="primary">Render video</button>
+            </div>
+            <div id="tutorial-check-result" class="tutorial-check" hidden></div>
           </div>
 
           <div id="paste-box" class="card" hidden>
@@ -185,9 +216,10 @@
           <div class="search">
             <input id="history-filter" type="search" aria-label="Filter history" placeholder="Filter by case, subject, config or file">
             <select id="history-kind" aria-label="Kind of recording">
-              <option value="">Runs and guides</option>
+              <option value="">All recordings</option>
               <option value="run">Test runs</option>
               <option value="guide">Guides</option>
+              <option value="tutorial">Tutorials</option>
             </select>
             <select id="history-result" aria-label="Result">
               <option value="">All results</option>
@@ -224,6 +256,10 @@
               <button id="hr-copy" type="button">Copy path</button>
               <span class="spacer"></span>
               <button id="hr-load" type="button" class="primary">Load these cases</button>
+            </div>
+            <div id="hr-chapters-box" hidden>
+              <div class="label">Chapters (click to jump)</div>
+              <div id="hr-chapters" class="hr-chapters"></div>
             </div>
             <div id="hr-clips-box" hidden>
               <div class="label">Clips</div>
