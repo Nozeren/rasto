@@ -44,9 +44,11 @@ class OffscreenWindow extends electron.BrowserWindow {
   focus() {}
 }
 const noScreens = { getSources: async () => [] };
-const patched = new Proxy(electron, {
-  get: (target, key) => (key === 'BrowserWindow' ? OffscreenWindow : key === 'desktopCapturer' ? noScreens : target[key]),
-});
+// The run is driven through the remote control, so the hotkeys aren't needed: registering them would take them from
+// a Rasto you have open (or from the desktop) for the length of the run, and fail with a warning in the images.
+const noHotkeys = { register: () => true, unregister() {}, unregisterAll() {}, isRegistered: () => false };
+const stubs = { BrowserWindow: OffscreenWindow, desktopCapturer: noScreens, globalShortcut: noHotkeys };
+const patched = new Proxy(electron, { get: (target, key) => (key in stubs ? stubs[key] : target[key]) });
 const load = Module._load;
 Module._load = function (request, ...rest) {
   return request === 'electron' ? patched : load.call(this, request, ...rest);
@@ -83,6 +85,18 @@ async function shot(name, { js = '', delay = 800, target = 'main' } = {}) {
   const image = await (target === 'hud' ? hudWindow() : win).webContents.capturePage();
   fs.writeFileSync(path.join(OUT, 'screenshots', `${name}.png`), image.toPNG());
   console.log(`docs/screenshots/${name}.png`);
+}
+
+/** The HTML report of the run, as the person it is sent to opens it: in a browser window of its own. */
+async function reportShot(file) {
+  const win = new electron.BrowserWindow({ width: 1200, height: 820, show: false, webPreferences: { offscreen: true } });
+  win.setContentSize(1200, 820);
+  await win.loadFile(file);
+  await wait(1500);
+  const image = await win.webContents.capturePage();
+  fs.writeFileSync(path.join(OUT, 'screenshots', 'report.png'), image.toPNG());
+  console.log('docs/screenshots/report.png');
+  win.destroy();
 }
 
 function remote(...args) {
@@ -267,6 +281,7 @@ async function run() {
 
   shop.close();
 
+  await reportShot(status.saved.replace(/\.mp4$/, '.html'));
   await makeGif(status.saved);
 }
 
