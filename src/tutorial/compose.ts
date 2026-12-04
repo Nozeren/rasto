@@ -135,10 +135,13 @@ export async function compose(
     encoder.proc.stdin.end();
     await encoder.done;
     stopEncoder();
-    await fs.rename(parts.video, output);
+    // Done: from here a cancel must not remove parts that are being moved into place. The captions and chapters go
+    // first, the video last: an interrupted rename leaves at worst new captions beside the old video, never a new
+    // video beside old captions.
+    forget();
     await fs.rename(parts.srt, srt);
     await fs.rename(parts.chapters, chaptersFile);
-    forget();
+    await fs.rename(parts.video, output);
   } catch (error) {
     encoder.proc.kill();
     stopEncoder();
@@ -539,9 +542,11 @@ function ffmpeg(args: string[]): Promise<string> {
   if (!ffmpegPath) return Promise.reject(new Error('ffmpeg binary not found (ffmpeg-static)'));
   return new Promise((resolve, reject) => {
     const proc = spawn(ffmpegPath as string, ['-nostdin', '-y', '-hide_banner', ...args]);
+    const forget = onAbort(() => proc.kill('SIGKILL'));
     let stderr = '';
     proc.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
     proc.on('error', reject);
+    proc.on('exit', forget);
     proc.on('close', (code) => (code === 0 ? resolve(stderr) : reject(new Error(`ffmpeg exited with ${code}: ${stderr.trim().split('\n').slice(-3).join(' | ')}`))));
   });
 }

@@ -11,6 +11,7 @@ import { promises as fs, existsSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { Script, hash } from './script';
+import { onAbort } from './abort';
 
 export interface VoiceEngine {
   /** Names the engine, voice and settings: a different id means different audio, so the cache key includes it. */
@@ -41,6 +42,12 @@ export class PiperVoice implements VoiceEngine {
     const bin = path.join(PIPER_HOME, 'venv', process.platform === 'win32' ? 'Scripts' : 'bin', 'piper');
     return new Promise((resolve, reject) => {
       const proc = spawn(bin, ['-m', this.model, '-f', outFile, '--length-scale', String(this.lengthScale)]);
+      // Canceled: stop Piper and drop its half-written clip.
+      const forget = onAbort(() => {
+        proc.kill('SIGKILL');
+        return fs.rm(outFile, { force: true });
+      });
+      proc.on('exit', forget);
       let stderr = '';
       proc.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-2000)));
       proc.on('error', reject);
