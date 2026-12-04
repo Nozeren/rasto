@@ -1,0 +1,55 @@
+{
+  "title": "Find your way around a Rumo project",
+  "slug": "smoke",
+  "audience": "New Rumo users",
+  "language": "en-US",
+  "app": {
+    "baseUrl": "http://127.0.0.1:8092",
+    "viewport": [1920, 1080],
+    "setup": [
+      { "api": { "method": "POST", "path": "/api/setup", "body": { "email": "admin@example.test", "name": "Ada Admin", "password": "a long password" } } },
+      { "api": { "method": "POST", "path": "/api/session", "body": { "email": "admin@example.test", "password": "a long password" } } }
+    ]
+  },
+  "intro": {
+    "say": "In this short video you'll open a project in Rumo, look at one of its scenarios, and search for tests by their tag.",
+    "learn": ["Open a project", "Read a scenario", "Find tests by tag"]
+  },
+  "parts": [
+    {
+      "title": "Open a project",
+      "steps": [
+        {
+          "id": "home",
+          "say": "This is Rumo's home page. Every project you can work on is listed under Projects.",
+          "do": [{ "goto": "/" }],
+          "callout": { "target": "a[href='/p/demo-shop']", "text": "Your project" },
+          "zoom": "none"
+        },
+        {
+          "id": "open-project",
+          "say": "Click Demo Shop to open it. A project holds the feature files your team writes.",
+          "do": [{ "click": "a[href='/p/demo-shop']" }],
+          "zoom": "target"
+        },
+        {
+          "id": "scenario",
+          "say": "On the left are its features. Click Pay for an order to read that scenario.",
+          "do": [{ "click": "text=Pay for an order" }],
+          "zoom": "target"
+        },
+        {
+          "id": "search",
+          "say": "To find tests by their tag, click the search box, type at smoke, and press Enter.",
+          "do": [{ "fill": "input[placeholder^='Search scenarios']", "text": "@smoke" }, { "press": "Enter" }],
+          "callout": { "target": "input[placeholder^='Search scenarios']", "text": "Search by tag" },
+          "zoom": "target"
+        }
+      ]
+    }
+  ],
+  "outro": {
+    "say": "That's it. You opened a project, read a scenario, and found tests by tag. Next, try starting a run.",
+    "recap": ["Projects are listed on the home page", "Features and scenarios are on the left", "Search finds tests by @tag"]
+  }
+}
