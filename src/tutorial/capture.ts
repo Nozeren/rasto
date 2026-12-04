@@ -95,9 +95,10 @@ export async function capture(
   script: Script,
   outDir: string,
   baseUrl: string,
-  options: { force?: boolean; log?: (line: string) => void } = {},
+  options: { force?: boolean; log?: (line: string) => void; progress?: (fraction: number) => void } = {},
 ): Promise<Timeline> {
   const log = options.log ?? (() => undefined);
+  const progress = options.progress ?? (() => undefined);
   const key = captureKey(script, baseUrl);
   const existing = await readTimeline(outDir);
   if (existing && existing.key === key && !options.force) {
@@ -165,7 +166,9 @@ export async function capture(
     const initial = await shoot();
 
     const steps: CapturedStep[] = [];
+    const total = allSteps(script).length;
     for (const step of allSteps(script)) {
+      progress(steps.length / total);
       log(`capture: ${step.id}`);
       callout = step.callout?.target;
       calloutBoxes = {};
@@ -239,7 +242,7 @@ export async function capture(
   }
 }
 
-async function perform(page: Page, action: Action, resolveUrl: (target: string) => string): Promise<void> {
+export async function perform(page: Page, action: Action, resolveUrl: (target: string) => string): Promise<void> {
   if ('goto' in action) await page.goto(resolveUrl(action.goto), { waitUntil: 'load' });
   else if ('click' in action) await page.locator(action.click).first().click({ timeout: 10_000 });
   else if ('fill' in action) await page.locator(action.fill).first().fill(action.text, { timeout: 10_000 });

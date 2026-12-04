@@ -148,7 +148,7 @@ export async function voice(
   script: Script,
   outDir: string,
   engine: VoiceEngine,
-  options: { log?: (line: string) => void; concurrency?: number } = {},
+  options: { log?: (line: string) => void; progress?: (fraction: number) => void; concurrency?: number } = {},
 ): Promise<VoiceTrack> {
   const log = options.log ?? (() => undefined);
   const dir = path.join(outDir, 'voice');
@@ -172,6 +172,7 @@ export async function voice(
 
   log(`voice: ${jobs.length} new sentence(s) to speak with ${engine.id}`);
   let next = 0;
+  let done = 0;
   const worker = async () => {
     while (next < jobs.length) {
       const job = jobs[next++];
@@ -179,6 +180,7 @@ export async function voice(
       await engine.synthesize(job.text, temp);
       await fs.rename(temp, path.join(dir, job.file));
       log(`voice: "${job.text.slice(0, 60)}"`);
+      options.progress?.(++done / jobs.length);
     }
   };
   await Promise.all(Array.from({ length: Math.min(options.concurrency ?? 3, jobs.length) }, worker));

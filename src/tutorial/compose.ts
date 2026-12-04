@@ -32,12 +32,44 @@ export interface ComposeResult {
   duration: number;
   frames: number;
   seconds: number;
+  summary: PlanSummary;
+}
+
+/** What an agent needs to review the video without watching it: where everything is, and the pauses. */
+export interface PlanSummary {
+  /** Seconds. */
+  length: number;
+  chapters: { at: number; title: string }[];
+  /** Each step's time span in the video and its narration span, seconds. */
+  steps: { id: string; start: number; end: number; voice: [number, number] }[];
+  /** Pauses in the voice over 1.2 s (the end card excluded). */
+  pauses: { at: number; length: number }[];
+}
+
+const round = (value: number) => Math.round(value * 10) / 10;
+
+export function summarize(plan: Plan): PlanSummary {
+  return {
+    length: round(plan.duration),
+    chapters: plan.chapters.map((chapter) => ({ at: round(chapter.at), title: chapter.title })),
+    steps: plan.steps.map((step) => ({ id: step.id, start: round(step.start), end: round(step.end), voice: [round(step.voice[0]), round(step.voice[1])] })),
+    pauses: plan.silences.map((gap) => ({ at: round(gap.at), length: round(gap.length) })),
+  };
 }
 
 export async function compose(
   script: Script,
   outDir: string,
-  options: { output?: string; log?: (line: string) => void; from?: number; to?: number; displayHost?: string; eyebrow?: string; next?: string } = {},
+  options: {
+    output?: string;
+    log?: (line: string) => void;
+    progress?: (fraction: number) => void;
+    from?: number;
+    to?: number;
+    displayHost?: string;
+    eyebrow?: string;
+    next?: string;
+  } = {},
 ): Promise<ComposeResult> {
   const log = options.log ?? (() => undefined);
   const started = Date.now();
@@ -85,6 +117,7 @@ export async function compose(
         await once(encoder.proc.stdin, 'drain');
       }
       frames++;
+      if (n % FPS === 0) options.progress?.((n - first) / Math.max(1, last - first));
       if (n % (FPS * 10) === 0) log(`compose: ${(n / FPS).toFixed(0)} / ${plan.duration.toFixed(0)} s`);
     }
     encoder.proc.stdin.end();
@@ -95,7 +128,7 @@ export async function compose(
   }
   const seconds = (Date.now() - started) / 1000;
   log(`compose: ${frames} frames in ${seconds.toFixed(0)} s -> ${output}`);
-  return { video: output, srt, chapters: chaptersFile, duration: plan.duration, frames, seconds };
+  return { video: output, srt, chapters: chaptersFile, duration: plan.duration, frames, seconds, summary: summarize(plan) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
