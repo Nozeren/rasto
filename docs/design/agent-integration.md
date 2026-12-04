@@ -26,9 +26,9 @@ New, tutorials (the engine in `src/tutorial/`, run by the Rasto app, not by the 
 |---|---|---|---|
 | `rasto_tutorial_schema` | `GET /tutorial/schema` | – | The script.json format with every field documented, and one small complete example |
 | `rasto_tutorial_check` | `POST /tutorial/check` | `script` (path), `baseUrl?`, `strict?` (default true) | Dry run: setup + every step headless; per step `ok`/`error`/`skipped` (stops at the first error), the screenshot path after it, and whether each callout target was found exactly once. Strict: every element a click, fill, hover or select uses must be exactly one visible element, else the step fails; `strict: false` makes that a warning |
-| `rasto_tutorial_render` | `POST /tutorial/render` | `script`, `baseUrl?`, `stages?` (`capture`,`voice`,`compose`; default all, cached stages reused), `voice?`, `output?`, `displayHost?` | `{ job }` at once; the render runs in the background |
+| `rasto_tutorial_render` | `POST /tutorial/render` | `script`, `baseUrl?`, `stages?` (`capture`,`voice`,`compose`; default all, cached stages reused), `voice?` (a voice name in the Piper voices folder), `output?`, `displayHost?` | `{ job }` at once; the render runs in the background. Script, app URL and voice are checked first. An `output` is refused when its `.mp4`/`.json`/`.srt`/`.chapters.md` exist and are not an earlier render of the same tutorial; files are written under temporary names and renamed only when the render succeeds. `stages` without `capture` is refused when the script's actions changed since the capture |
 | `rasto_tutorial_status` | `GET /tutorial/status?job=` | `job?` (default latest) | state, stage, progress 0-1, log tail, and when done: video, `.srt`, chapters `.md`, plan summary (length, chapters, each step's start/end and voice span, pauses > 1.2 s). Without `job`: also `jobs`, the recent jobs in short |
-| `rasto_tutorial_cancel` | `POST /tutorial/cancel` | `job?` (default the running one, else the next queued) | Stops it (its Chrome and ffmpeg too); stages finished before stay cached |
+| `rasto_tutorial_cancel` | `POST /tutorial/cancel` | `job?` (default the running one, else the next queued) | Stops it (its Chrome and ffmpeg too, and removes its half-written files); stages finished before stay cached; the job then reads `error: "Canceled"`. A job that already finished answers `ok: false`. Quitting Rasto stops running jobs the same way |
 
 New, shared by tutorials and testing (an agent's eyes on any recording or tutorial video):
 
@@ -44,6 +44,13 @@ New, testing evidence:
 | `rasto_evidence` | `POST /evidence` | `recording` (default latest), `case?` | Per case and step: text, time in the video, result, notes, console errors/warnings, failed requests (method, URL, status, from the `.har`), clips, report `.html` path |
 
 All tools answer JSON with `ok`, like the existing ones. Paths are absolute. Remote control must be on (⚙ Settings).
+
+**Trust.** `rasto_frames` and `rasto_evidence` read only recordings in the recordings folder and tutorials Rasto
+rendered (any other path or `../` id is "not found"), and write a report only inside the recordings folder. Number
+inputs that aren't numbers, and a `step` without a step, are refused. Tutorial scripts may drive only the app they
+name: `app.baseUrl` (and a `baseUrl` override) must be http(s), `goto` and `api` must stay on its origin, step ids use
+`[A-Za-z0-9_-]`, and a voice is a name, never a path. Old check folders (newest 10 kept), frame sets (newest 30) and
+work folders unused for 30 days are pruned.
 
 ## In the app
 
