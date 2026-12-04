@@ -214,42 +214,57 @@ export async function renderScript(options: RenderOptions): Promise<Job> {
   if (!stages.length) throw new Error('stages must name capture, voice and/or compose');
   if (options.output) await checkOutput(path.resolve(options.output), slug);
   const job = newJob('render', options.script, title);
+  const work = workDir(options.script, slug);
+  busyWork.set(work, (busyWork.get(work) ?? 0) + 1);
   enqueue(async () => {
-    if (canceled.has(job.job)) return;
-    let output = options.output;
     try {
-      if (!output) {
-        const folder = path.join(ctx().root(), 'tutorials', slug);
-        await fs.mkdir(folder, { recursive: true });
-        output = path.join(folder, `${String(await nextSeq(folder)).padStart(2, '0')}_${slug}.mp4`);
-      } else await checkOutput(path.resolve(output), slug); // again: something may have appeared while queued
-      await prune();
-    } catch (error) {
-      fail(job, (error as Error).message);
-      return;
-    }
-    const request: WorkerRequest = {
-      kind: 'render',
-      script: options.script,
-      baseUrl: options.baseUrl,
-      stages,
-      voice: options.voice,
-      output: path.resolve(output),
-      workDir: workDir(options.script, slug),
-      displayHost: options.displayHost,
-    };
-    await runWorker(job, request, stages);
-    if (job.state === 'done' && stages.includes('compose')) {
-      try {
-        const log = await writeTutorialLog(job.result as RenderResult);
-        (job.result as RenderResult).log = log;
-        ctx().rendered(log);
-      } catch (error) {
-        job.log.push(`History entry not written: ${(error as Error).message}`);
-      }
+      await renderQueued(job, options, slug, stages, work);
+    } finally {
+      const left = (busyWork.get(work) ?? 1) - 1;
+      if (left > 0) busyWork.set(work, left);
+      else busyWork.delete(work);
     }
   });
   return job;
+}
+
+async function renderQueued(job: Job, options: RenderOptions, slug: string, stages: Stage[], work: string): Promise<void> {
+  if (canceled.has(job.job)) return;
+  let output = options.output;
+  try {
+    // Marks the work folder as used now: prune ages work folders by this, not by when they were captured.
+    await fs.mkdir(work, { recursive: true });
+    await fs.writeFile(path.join(work, USED_MARKER), new Date().toISOString());
+    if (!output) {
+      const folder = path.join(ctx().root(), 'tutorials', slug);
+      await fs.mkdir(folder, { recursive: true });
+      output = path.join(folder, `${String(await nextSeq(folder)).padStart(2, '0')}_${slug}.mp4`);
+    } else await checkOutput(path.resolve(output), slug); // again: something may have appeared while queued
+    await prune();
+  } catch (error) {
+    fail(job, (error as Error).message);
+    return;
+  }
+  const request: WorkerRequest = {
+    kind: 'render',
+    script: options.script,
+    baseUrl: options.baseUrl,
+    stages,
+    voice: options.voice,
+    output: path.resolve(output),
+    workDir: work,
+    displayHost: options.displayHost,
+  };
+  await runWorker(job, request, stages);
+  if (job.state === 'done' && stages.includes('compose')) {
+    try {
+      const log = await writeTutorialLog(job.result as RenderResult);
+      (job.result as RenderResult).log = log;
+      ctx().rendered(log);
+    } catch (error) {
+      job.log.push(`History entry not written: ${(error as Error).message}`);
+    }
+  }
 }
 
 interface RenderResult {
@@ -328,6 +343,10 @@ export function stopAllJobs(): void {
 }
 
 const KEEP_CHECKS = 10;
+/** Written into a work folder each time a render starts: the folder's last use, for prune. */
+const USED_MARKER = 'used';
+/** Work folders of queued and running renders (with how many), which prune must leave alone. */
+const busyWork = new Map<string, number>();
 const KEEP_FRAME_SETS = 30;
 const WORK_MAX_AGE_DAYS = 30;
 
@@ -360,8 +379,9 @@ export async function prune(): Promise<void> {
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name === 'checks') continue;
     const full = path.join(tutorials, entry.name);
-    const used = (await fs.stat(path.join(full, 'capture', 'timeline.json')).catch(() => fs.stat(full))).mtimeMs;
-    if (Date.now() - used > WORK_MAX_AGE_DAYS * 86_400_000 && !workers.size) await fs.rm(full, { recursive: true, force: true });
+    if (busyWork.has(full)) continue; // a queued or running render needs it
+    const used = (await fs.stat(path.join(full, USED_MARKER)).catch(() => fs.stat(path.join(full, 'capture', 'timeline.json'))).catch(() => fs.stat(full))).mtimeMs;
+    if (Date.now() - used > WORK_MAX_AGE_DAYS * 86_400_000) await fs.rm(full, { recursive: true, force: true });
   }
 }
 
