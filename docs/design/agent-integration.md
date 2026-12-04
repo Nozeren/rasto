@@ -1,6 +1,7 @@
 # Rasto for Claude agents: MCP tools + skills (design)
 
-Status: building · Branch: `video-guides` · Decided by the owner 2026-12-04
+Status: built and merged into main (after 0.2.0) · Decided by the owner 2026-12-04. This is the design record; the
+user-facing reference is [docs/remote-control.md](../remote-control.md) and [docs/claude.md](../claude.md).
 
 ## Decision
 

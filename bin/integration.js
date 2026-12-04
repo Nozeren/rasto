@@ -200,7 +200,7 @@ function install(target) {
     fs.writeFileSync(path.join(to, MARKER), `Installed by rasto-remote integration install claude from ${from}\n`);
     console.log(`Skill ${skill.folder}: ${existed ? 'updated' : 'installed'} (${to})`);
   }
-  console.log('\nRestart Claude Code (or run /mcp) to pick up the server. Rasto must be running with ⚙ Settings → Remote control on.');
+  console.log('\nRestart Claude Code (or run /mcp) to pick up the server. Rasto must be running with ⚙ Settings → Recording → Remote control on.');
   return 0;
 }
 

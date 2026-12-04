@@ -17,4 +17,4 @@ Install (Claude Code 2.1.275 or later):
 /plugin install rasto --marketplace Nozeren/rasto
 ```
 
-More in "Using Rasto from Claude" in the main README.
+More in [docs/claude.md](https://github.com/Nozeren/rasto/blob/main/docs/claude.md).

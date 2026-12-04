@@ -1,6 +1,6 @@
 ---
 name: rasto-tutorials
-description: Make a narrated, YouTube-quality how-to video of a web app with Rasto. You plan the lesson and write the script; Rasto drives the browser, voices the narration and renders the MP4 with zoom, cursor, callouts, captions and chapters. Use when the user asks to "make a tutorial", "make a how-to video", "make a video showing how to…", "record a walkthrough of…", "turn this into a video guide" or to fix or re-render an existing tutorial script. Requires the Rasto app running with ⚙ Settings → Remote control on, and the rasto MCP tools (rasto_tutorial_*).
+description: Make a narrated, YouTube-quality how-to video of a web app with Rasto. You plan the lesson and write the script; Rasto drives the browser, voices the narration and renders the MP4 with zoom, cursor, callouts, captions and chapters. Use when the user asks to "make a tutorial", "make a how-to video", "make a video showing how to…", "record a walkthrough of…", "turn this into a video guide" or to fix or re-render an existing tutorial script. Requires the Rasto app running with ⚙ Settings → Recording → Remote control on, and the rasto MCP tools (rasto_tutorial_*).
 ---
 
 # Rasto tutorials
@@ -10,7 +10,7 @@ voices it, and edits the video. The script is a JSON file (`script.json`) that t
 anything is rendered.
 
 Before starting, call `rasto_status`. If it fails with "Rasto is not reachable", ask the user to open Rasto and turn
-on ⚙ Settings → Remote control, then stop.
+on ⚙ Settings → Recording → Remote control, then stop.
 
 ## Workflow
 

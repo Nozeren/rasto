@@ -1,6 +1,6 @@
 ---
 name: rasto-testing
-description: Record manual or agent-driven test runs with Rasto (a step-labelled video, step log, console and network evidence, TestRail results) and work with what they leave behind. Use when the user asks to "record this test", "record a run of this .feature", "test this with Rasto", "why did this test fail", "write a bug report from this recording", "what went wrong in the last run", or "is this video safe to share". Requires the Rasto app running with ⚙ Settings → Remote control on, and the rasto MCP tools.
+description: Record manual or agent-driven test runs with Rasto (a step-labelled video, step log, console and network evidence, TestRail results) and work with what they leave behind. Use when the user asks to "record this test", "record a run of this .feature", "test this with Rasto", "why did this test fail", "write a bug report from this recording", "what went wrong in the last run", or "is this video safe to share". Requires the Rasto app running with ⚙ Settings → Recording → Remote control on, and the rasto MCP tools.
 ---
 
 # Rasto testing
@@ -11,7 +11,7 @@ each case ends Passed, Failed or Blocked, and the recording leaves an MP4, a ste
 evidence and frames come back as JSON with absolute paths.
 
 Before starting, call `rasto_status`. If it fails with "Rasto is not reachable", ask the user to open Rasto and turn
-on ⚙ Settings → Remote control, then stop. Don't start a recording while `rasto_status` says one is running.
+on ⚙ Settings → Recording → Remote control, then stop. Don't start a recording while `rasto_status` says one is running.
 
 ## What the user may want
 

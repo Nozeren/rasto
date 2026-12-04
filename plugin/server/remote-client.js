@@ -1,6 +1,6 @@
 /**
  * Client for Rasto's remote control (src/remote.ts), shared by the CLI (rasto-remote.js) and the MCP server
- * (rasto-mcp.js). Reads the port and token that Rasto writes to remote.json while ⚙ "Allow remote control" is on.
+ * (rasto-mcp.js). Reads the port and token that Rasto writes to remote.json while ⚙ Settings → Recording → Remote control is on.
  */
 const fs = require('fs');
 const http = require('http');
@@ -19,7 +19,7 @@ function readConnection() {
   try {
     return JSON.parse(fs.readFileSync(path.join(userDataFolder(), 'remote.json'), 'utf-8'));
   } catch {
-    throw new Error('Rasto is not reachable: open Rasto and turn on ⚙ Settings → "Allow remote control".');
+    throw new Error('Rasto is not reachable: open Rasto and turn on ⚙ Settings → Recording → Remote control.');
   }
 }
 
