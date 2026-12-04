@@ -1,3 +1,5 @@
+[Rasto](../README.md) › [Docs](../README.md#docs)
+
 # Browser: console, network, tab recording and privacy
 
 Rasto can read the browser you test in through the DevTools protocol (Chrome or Edge), for:
@@ -9,9 +11,22 @@ Rasto can read the browser you test in through the DevTools protocol (Chrome or 
 - **Tab recording:** record a tab straight from the browser, even a headless one, with no window on screen.
 - **Clicks and typing** and **sensitive-field blur**, in tab recordings.
 
-None of this is needed for a first recording: a plain window recording works with any browser. See
-[Window or browser tab](../README.md#window-or-browser-tab) for the differences.
+None of this is needed for a first recording: a plain window recording works with any browser.
 
+## Window or browser tab
+
+| | Window or screen | Browser tab |
+|---|---|---|
+| Works with | any browser or desktop app | Chrome or Edge started with a debugging port |
+| Address bar in the video | yes | no, the page only (URLs are in the `.har`) |
+| Clicks and typing shown on the label | no | yes |
+| Password and card fields blurred | no | yes, best effort |
+| Console errors and network `.har` | yes, when the browser has a debugging port | yes |
+| HUD and countdown | yes | no: use the hotkeys |
+| Headless browser, nothing on screen | no | yes |
+| Linux with Wayland | can give no picture | works |
+
+- [Window or browser tab](#window-or-browser-tab)
 - [Start the browser with a debugging port](#start-the-browser-with-a-debugging-port)
 - [Console](#console)
 - [Network](#network)
@@ -85,8 +100,6 @@ For a recording driven entirely by a script or agent, start Rasto hidden too: `R
 with `--tab` instead of `--window`. Linux still needs a display server for Rasto itself (on a server, run it under
 `xvfb-run`).
 
-On Linux with Wayland, recording a window can deliver no picture at all; Rasto then says so within a few seconds, and
-a tab recording works instead.
 
 ## Sensitive fields
 

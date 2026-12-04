@@ -1,3 +1,5 @@
+[Rasto](../README.md) › [Docs](../README.md#docs)
+
 # Recordings: what Rasto saves
 
 - [File names](#file-names)
@@ -26,7 +28,7 @@ folders you set in **③ Save to** and that are remembered between runs:
 | `cases` | Case ids joined with `-`; an Examples row is added after a `.` (`C101.guest`) |
 | `overall` | `fail` if any case failed, else `incomplete` if stopped before a case got its result, else `blocked` if any was blocked, else `pass` (`result` when no case got a result) |
 
-A guide is saved as `<seq>_<title>.mp4` (see [Guides](guides-and-tutorials.md)).
+A guide is saved as `<seq>_<title>.mp4` (see [Guides](guides.md)).
 
 ## What a recording leaves
 
@@ -94,18 +96,21 @@ off). The step log lists them under `clips` with where they are in the video. A 
    chunk a second, in `unsaved/` in the app's user-data folder), next to a copy of the step log updated every 2 s. A
    long recording costs no memory, and nothing is lost if Rasto crashes or is killed: on the next start the Cases
    screen offers to **Save it** (into the folder it was going to, with the step log as it was) or **Discard** it.
-2. On **Stop**, it is compressed with ffmpeg (bundled with Rasto, nothing to install):
+2. On **Stop**, it is compressed with ffmpeg (bundled with Rasto, nothing to install) to H.264 at 10 fps, at most
+   1600 px wide; if that is above the size limit (⚙ Settings → Recording, 50 MB by default), again smaller. A real
+   4.5-minute 2560×1440 screen recording at 60 fps became 3.2 MB (from 87.7 MB).
+
+   <details><summary>The two presets</summary>
 
    | Preset | Max width | fps | H.264 CRF | Used when |
    |---|---|---|---|---|
    | A | 1600 px | 10 | 28 | always first |
-   | B | 1280 px | 10 | 32 | only if A is above the size limit (⚙ Settings → Recording, 50 MB by default) |
+   | B | 1280 px | 10 | 32 | only if A is above the size limit |
 
-   A real 4.5 min 2560×1440@60fps screen recording went from 87.7 MB to 3.2 MB with preset A.
+   </details>
 3. The MP4 is written to the output folder, then a quick copy pass (no re-encoding) adds the steps as chapters and as
    a subtitle track, the clips are cut and the report is written. The WebM is deleted once everything is saved. If
    compression fails, the WebM is kept (and offered again on the next start), and the Done screen offers **Try
    again**.
 
-The user-data folder is `~/Library/Application Support/Rasto` on macOS, `%APPDATA%\Rasto` on Windows and
-`~/.config/Rasto` on Linux.
+Where the user-data folder is: [Platform notes](platforms.md).

@@ -1,7 +1,12 @@
+[Rasto](../README.md) › [Docs](../README.md#docs)
+
 # Remote control: CLI and HTTP API
 
 Rasto can be driven from a script or an AI agent, through exactly the same flow as the UI and the hotkeys. For agents,
 the [MCP server](claude.md) wraps the same API.
+
+The CLI needs a copy of this repository (`git clone https://github.com/Nozeren/rasto.git`); it isn't published on
+npm. The HTTP API needs nothing but Rasto.
 
 - [Turn it on](#turn-it-on)
 - [CLI](#cli)
@@ -15,11 +20,7 @@ this computer can connect) and writes the port and a random token to `remote.jso
 only by you. Every request must send that token. It stops, and `remote.json` is removed, when the setting is off or
 Rasto quits.
 
-| OS | User-data folder |
-|---|---|
-| macOS | `~/Library/Application Support/Rasto` |
-| Windows | `%APPDATA%\Rasto` |
-| Linux | `~/.config/Rasto` (or `$XDG_CONFIG_HOME/Rasto`) |
+The user-data folder for each OS is in [Platform notes](platforms.md).
 
 ## CLI
 
@@ -56,7 +57,7 @@ rasto-remote frames --recording <id> --case C101 --step 3  # JPEG frames of a mo
 ```
 
 Tutorials (`rasto-remote tutorial schema | check | render | status | cancel`) are in
-[Guides and tutorials](guides-and-tutorials.md#from-an-agent-or-the-command-line), and `skill` / `integration` in
+[Guides and tutorials](tutorials.md#from-an-agent-or-the-command-line), and `skill` / `integration` in
 [Claude](claude.md).
 
 ## HTTP API
@@ -65,7 +66,7 @@ Every request sends `Authorization: Bearer <token>` (from `remote.json`) and, wi
 with `ok` (`true`, or `false` and an `error`). A wrong token gets 401, an unknown route 404.
 
 ```bash
-REMOTE=~/.config/Rasto/remote.json      # see the table above for your OS
+REMOTE=~/.config/Rasto/remote.json      # Linux; for macOS and Windows see Platform notes
 PORT=$(node -p "require('$REMOTE').port"); TOKEN=$(node -p "require('$REMOTE').token")
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/status
 curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -89,8 +90,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 | `GET /tutorial/status` | `?job=` (default the latest) | Stage, progress 0-1, log tail, and the video, captions and chapters when done |
 | `POST /tutorial/cancel` | `job?` | Stops a running or queued job |
 
-`frames` and `evidence` read only recordings in the recordings folder and tutorials Rasto rendered. The full contract,
-with every field, is in [`docs/design/agent-integration.md`](design/agent-integration.md).
+`frames` and `evidence` read only recordings in the recordings folder and tutorials Rasto rendered. The bodies are the
+parameters of the matching [MCP tools](claude.md#mcp-tools).
 
 ## Another profile
 

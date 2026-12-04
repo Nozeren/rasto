@@ -1,3 +1,5 @@
+[Rasto](../README.md) › [Docs](../README.md#docs)
+
 # Development
 
 Rasto is an Electron app written in TypeScript: `src/main.ts` (the main process), `src/renderer.ts` (the window),
@@ -7,6 +9,7 @@ Rasto is an Electron app written in TypeScript: `src/main.ts` (the main process)
 - [Build the installers](#build-the-installers)
 - [Checking a change](#checking-a-change)
 - [README images](#readme-images)
+- [thumbdeck](#thumbdeck)
 - [CI and releases](#ci-and-releases)
 
 ## Run from source
@@ -23,8 +26,8 @@ npm start            # builds TypeScript into dist/ and opens the app
 unzipping (exit code 0, no `path.txt`). Run `npm run fix-electron`, which re-extracts the cached download with the
 system `unzip` and writes `path.txt`.
 
-Start it from a terminal and it inherits the `TESTRAIL_*` variables (see [TestRail](testrail.md#testrail-access)). On
-macOS the first recording asks for **Screen Recording** permission; after granting it, quit and restart the app.
+Started from a terminal, it inherits the `TESTRAIL_*` variables (see
+[TestRail](testrail-and-rumo.md#testrail-access)). Permissions per OS: [Platform notes](platforms.md).
 
 `npm start -- --hidden` (or `RASTO_HIDDEN=1`) starts it without the main window; `npx electron .
 --user-data-dir=<folder>` starts it with another profile (point the CLI at it with `RASTO_USER_DATA`, see
@@ -63,12 +66,21 @@ shop and its cases are in [`scripts/screenshots/`](../scripts/screenshots). `doc
 a frame of a rendered tutorial, taken by hand.
 
 `npm run icon` re-renders `build/icon.png` from `build/icon.svg`. The README wordmark (`docs/wordmark-dark.png`,
-`docs/wordmark-light.png`) is drawn by `build/wordmark.html`, one screenshot per theme:
+`docs/wordmark-light.png`) is drawn by `build/wordmark.html`, one screenshot per theme.
+
+<details><summary>Rendering the wordmark</summary>
 
 ```bash
 google-chrome --headless=new --hide-scrollbars --default-background-color=00000000 --force-device-scale-factor=2 \
   --window-size=640,400 --screenshot=wordmark.png "file://$PWD/build/wordmark.html?theme=dark"   # then trim the margins
 ```
+
+</details>
+
+## thumbdeck
+
+[`thumbdeck/`](../thumbdeck) is a plugin for the thumbdeck app: a Rasto entry that opens Rasto or brings it to the
+front. See its [README](../thumbdeck/README.md).
 
 ## CI and releases
 

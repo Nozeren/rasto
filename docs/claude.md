@@ -1,10 +1,14 @@
-# Using Rasto from Claude
+[Rasto](../README.md) › [Docs](../README.md#docs)
 
-Rasto has no AI of its own and needs no API key. A Claude agent drives it through its MCP server, and Rasto ships two
-**skills** that teach the agent how to use it well.
+# Using Rasto from Claude and other MCP clients
+
+Rasto has no AI of its own and needs no API key. An agent drives it through Rasto's MCP server (a small program that
+gives the agent Rasto's actions as tools), and Rasto ships two **skills**: instructions that teach a Claude agent how
+to use those tools well.
 
 - [What the agent can do](#what-the-agent-can-do)
-- [Install](#install)
+- [Install in Claude Code](#install-in-claude-code)
+- [Other MCP clients](#other-mcp-clients)
 - [MCP tools](#mcp-tools)
 - [Ask in plain words](#ask-in-plain-words)
 
@@ -16,58 +20,75 @@ Rasto has no AI of its own and needs no API key. A Claude agent drives it throug
 - **rasto-tutorials**: make a narrated how-to video of a web app. The agent explores the app, writes the lesson script
   (`script.json`), checks it, shows you the narration, has Rasto render it, then reviews the frames and tests the
   video on a sub-agent that learns the task from it alone. Needs Chrome and Piper: see
-  [What you need](guides-and-tutorials.md#what-you-need).
+  [What you need](tutorials.md#what-you-need).
 
 Both need Rasto open with **⚙ Settings → Recording → Remote control** on.
 
-## Install
+## Install in Claude Code
 
-**As a plugin**, without a checkout (Claude Code 2.1.275 or later):
+Install the plugin: it holds the MCP server and both skills, and needs no copy of this repository. In Claude Code:
 
 ```
 /plugin install rasto --marketplace Nozeren/rasto
 ```
 
-From a terminal, the same: `claude plugin install rasto --marketplace Nozeren/rasto`.
+or from a terminal, `claude plugin install rasto --marketplace Nozeren/rasto`. It needs Claude Code 2.1.275 or later:
+`claude --version` shows yours, and `claude update` updates it. `/plugin` lists what is installed.
 
-**From a checkout** of this repository (Claude Code, user scope):
+**From a checkout instead**, e.g. to try changes to the skills:
 
 ```bash
 alias rasto-remote="node path/to/rasto/bin/rasto-remote.js"
 rasto-remote integration install claude     # registers the MCP server and copies the skills to ~/.claude/skills/rasto-*
 rasto-remote integration status             # what is installed, and whether it is current
 rasto-remote integration uninstall claude
-rasto-remote skill                          # list the skills
-rasto-remote skill testing                  # print one (any agent can read it)
 ```
 
-Install again after updating Rasto: it changes only what is out of date and says what it did.
+Install again after updating the checkout: it changes only what is out of date and says what it did. The skills live
+in [`skills/`](../skills); [`plugin/`](../plugin) holds copies of them and of the MCP server (see
+[Development](development.md#checking-a-change)).
 
-**Only the MCP server**, by hand:
+## Other MCP clients
 
-```bash
-claude mcp add rasto -- node path/to/rasto/bin/rasto-mcp.js
+The MCP server is `bin/rasto-mcp.js` in this repository: plain Node, stdio, no dependencies. Most clients take a
+config like this (Claude Desktop, Cursor and others; the file's name and place depend on the client):
+
+```json
+{
+  "mcpServers": {
+    "rasto": { "command": "node", "args": ["/absolute/path/to/rasto/bin/rasto-mcp.js"] }
+  }
+}
 ```
 
-The skills live in [`skills/`](../skills); [`plugin/`](../plugin) holds copies of them and of the MCP server
-(`node bin/integration.js integration sync-plugin` refreshes it; `--check` only reports).
+In Claude Code, the same by hand: `claude mcp add rasto -- node /absolute/path/to/rasto/bin/rasto-mcp.js`.
+
+The skills are plain Markdown, so any agent can read them: `rasto-remote skill` lists them, and
+`rasto-remote skill testing` (or `tutorials`) prints one.
+
+`RASTO_USER_DATA=<folder>` in the server's environment points it at another Rasto profile (see
+[Remote control](remote-control.md#another-profile)).
 
 ## MCP tools
 
-`bin/rasto-mcp.js` (stdio, no dependencies) gives an agent the [remote control](remote-control.md) as tools:
+Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional parameter.
 
-| Tool | Does |
-|---|---|
-| `rasto_windows`, `rasto_tabs` | The windows and browser tabs it can record |
-| `rasto_record` | Records a `.feature` or guide in a `window` or `tab`, optionally posting to a TestRail `run` |
-| `rasto_control` | next, previous, pause, pass, fail, blocked, done, stop |
-| `rasto_note` | A note on the step on screen: what it is checking, or why it failed |
-| `rasto_status` | What Rasto is doing |
-| `rasto_recordings`, `rasto_evidence` | Recent recordings, and the evidence per step of one |
-| `rasto_frames` | Frames of a recording or video, by time, step or interval, as JPEG paths the agent can look at |
-| `rasto_tutorial_schema`, `_check`, `_render`, `_status`, `_cancel` | Tutorial scripts: format, dry run, render, progress |
-
-`RASTO_USER_DATA=<folder>` points it at another profile (see [Remote control](remote-control.md#another-profile)).
+| Tool | Parameters | Does |
+|---|---|---|
+| `rasto_windows` | | The windows and screens Rasto can record |
+| `rasto_tabs` | | The tabs of the browser on the debugging port |
+| `rasto_record` | `feature`, `window?`, `tab?`, `subject?`, `config?`, `run?` | Records a `.feature` or `.md` guide in the window or tab whose title (or URL) contains the text; `run` posts the results to that TestRail run |
+| `rasto_control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done`, `stop` | What the hotkeys do |
+| `rasto_note` | `text` | A note on the step on screen: what it is checking, or why it failed |
+| `rasto_status` | | What Rasto is doing: view, case, step, results, saved file, TestRail outcome |
+| `rasto_recordings` | `limit?` (20), `filter?` (text, case id or `fail`) | Recent recordings, as History lists them |
+| `rasto_evidence` | `recording?` (id or path, default the latest), `case?` | Per step: time, result, notes, console errors and warnings, failed requests, clips, report path |
+| `rasto_frames` | `video?` or `recording?`; `at?` (seconds[]), `every?` with `from?`/`to?`, or `step?` (`{ case, step }`); `width?` (960) | JPEG frames to look at, each with its time; at most 60 a call (200 at width ≤ 480), then `next.from` |
+| `rasto_tutorial_schema` | | The `script.json` format and an example |
+| `rasto_tutorial_check` | `script`, `baseUrl?`, `strict?` (true) | A dry run with a screenshot after each step |
+| `rasto_tutorial_render` | `script`, `baseUrl?`, `stages?` (`capture`, `voice`, `compose`), `voice?`, `output?`, `displayHost?` | Starts a render in the background; answers a job id |
+| `rasto_tutorial_status` | `job?` (default the latest) | Stage, progress, and the video, captions and chapters when done |
+| `rasto_tutorial_cancel` | `job?` | Stops a running or queued job |
 
 ## Ask in plain words
 

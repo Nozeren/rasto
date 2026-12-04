@@ -1,19 +1,45 @@
+[Rasto](../README.md) › [Docs](../README.md#docs)
+
 # TestRail and Rumo
 
 Both are optional. Without them, cases come from `.feature` files or pasted steps, and results stay in the files Rasto
 saves.
 
+- [Recipe: record several cases and post them to TestRail](#recipe-record-several-cases-and-post-them-to-testrail)
 - [TestRail access](#testrail-access)
 - [Loading cases from TestRail](#loading-cases-from-testrail)
 - [Posting results to TestRail](#posting-results-to-testrail)
 - [Rumo](#rumo)
+
+## Recipe: record several cases and post them to TestRail
+
+Before you start, you need:
+
+- a TestRail **API key**: in TestRail, your name (top right) → **My Settings** → **API Keys** → **Add Key**. If that tab
+  is missing, an administrator must turn on the API (Administration → Site Settings → API → **Enable API**);
+- a **run** in TestRail with the cases in it, and a role that may **add results** to it (testers usually can).
+
+Then:
+
+1. In Rasto, **⚙ Settings → TestRail**: the URL (`https://example.testrail.io`), your user (email) and the API key.
+   **Test connection**, then **Save**.
+2. In **① Cases**, type the run (`R100`) and press Enter. Its tests are listed with their status.
+3. Click the first test you want, check its steps, and **+ Add to queue**. Repeat for each test. The queue on the
+   right is the recording order (↑ ↓ to move, ✕ to remove).
+4. **Next**: pick what to record in **②**. In **③ Save to**, the **TestRail run** is already filled in (`R100`).
+   **● Start recording**.
+5. Step through each case and close it with **Pass**, **Fail** or **Blocked**. The next case starts by itself, and
+   the recording stops after the last one.
+6. Once the video is saved, the Done screen posts each case's result and says how each one went, with **Try again**
+   if some failed. In TestRail, each test now has its result, a comment with its steps and times, and its clip.
 
 ## TestRail access
 
 **⚙ Settings → TestRail**: enter the URL, user and API key, then **Test connection** and **Save**. The key is stored
 encrypted with the system keychain (on Linux this needs a secret service such as GNOME Keyring or KWallet).
 
-Instead, when Rasto is started from a terminal, it uses these environment variables if nothing is saved in Settings:
+For scripts and developers: when nothing is saved in Settings and Rasto is started from a terminal, it uses these
+environment variables instead:
 
 ```bash
 TESTRAIL_URL=https://example.testrail.io
