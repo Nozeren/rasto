@@ -41,22 +41,38 @@ export async function listRecordings(root: string, extra: string[], options: { l
   }));
 }
 
-const inside = (folder: string, file: string) => {
-  const relative = path.relative(path.resolve(folder), path.resolve(file));
-  return !!relative && !relative.startsWith('..') && !path.isAbsolute(relative);
-};
+/** The real path (symlinks followed), or null when it doesn't exist. */
+const real = (file: string) => fs.realpath(file).catch(() => null);
 
 /**
- * Only Rasto's own recordings are read: step logs under the recordings folder (root) or tutorials Rasto rendered
- * (`extra`, from its list), whose video sits next to the log. Nothing else on disk is reachable through an id or path.
+ * A step log where History keeps them: <root>/<subject>/<config>/<name>.json, also after following symlinks (a link
+ * inside the recordings folder must not reach files elsewhere).
  */
-function allowedLog(root: string, extra: string[], log: string): boolean {
-  const resolved = path.resolve(log);
-  return inside(root, resolved) || extra.some((known) => path.resolve(known) === resolved);
+async function inRoot(root: string, log: string): Promise<boolean> {
+  const [realRoot, realLog] = await Promise.all([real(root), real(log)]);
+  if (!realRoot || !realLog) return false;
+  const relative = path.relative(realRoot, realLog);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  return relative.split(path.sep).length === 3 && path.relative(path.resolve(root), path.resolve(log)).split(path.sep).length === 3;
 }
 
-function allowedEntry(root: string, extra: string[], entry: HistoryEntry | null): entry is HistoryEntry {
-  return !!entry && allowedLog(root, extra, entry.log) && path.dirname(path.resolve(entry.video)) === path.dirname(path.resolve(entry.log));
+/**
+ * Only Rasto's own recordings are read: step logs in the recordings folder (root) at the place History lists them, or
+ * tutorials Rasto rendered (`extra`, from its list). Nothing else on disk is reachable through an id or a path.
+ */
+async function allowedLog(root: string, extra: string[], log: string): Promise<boolean> {
+  if (await inRoot(root, log)) return true;
+  const realLog = await real(log);
+  if (!realLog) return false;
+  for (const known of extra) if ((await real(known)) === realLog) return true;
+  return false;
+}
+
+/** An allowed log whose video sits next to it (symlinks followed). */
+async function allowedEntry(root: string, extra: string[], entry: HistoryEntry | null): Promise<boolean> {
+  if (!entry || !(await allowedLog(root, extra, entry.log))) return false;
+  const [video, log] = await Promise.all([real(entry.video), real(entry.log)]);
+  return !!video && !!log && path.dirname(video) === path.dirname(log);
 }
 
 /**
@@ -74,9 +90,9 @@ export async function findRecording(root: string, extra: string[], recording?: s
     : [path.join(root, `${recording}.json`), path.join(root, recording.replace(/\.(mp4|json)$/i, '') + '.json')];
   for (const candidate of candidates) {
     const log = candidate.endsWith('.json') ? candidate : `${candidate}.json`;
-    if (!allowedLog(root, extra, log)) continue;
+    if (!(await allowedLog(root, extra, log))) continue;
     const entry = await readHistoryEntry(log);
-    if (allowedEntry(root, extra, entry)) return entry;
+    if (entry && (await allowedEntry(root, extra, entry))) return entry;
   }
   throw new Error(`No recording "${recording}": use an id from rasto_recordings, or the path of its .mp4 or .json`);
 }
@@ -96,7 +112,7 @@ export async function evidence(root: string, extra: string[], recording?: string
   const byStep = requestsByStep(entry.cases, requests);
   let report: string | undefined;
   // The report is written next to the log: only inside the recordings folder.
-  if (entry.kind !== 'tutorial' && inside(root, entry.log)) {
+  if (entry.kind !== 'tutorial' && (await inRoot(root, entry.log)) && !(await fs.lstat(entry.log.replace(/\.json$/, '.html')).then((s) => s.isSymbolicLink(), () => false))) {
     report = entry.log.replace(/\.json$/, '.html');
     const fresh = await fs.stat(report).then((r) => fs.stat(entry.log).then((l) => r.mtimeMs >= l.mtimeMs)).catch(() => false);
     if (!fresh) report = await writeReport(entry.log).catch(() => undefined);
@@ -181,8 +197,9 @@ export async function frames(cache: string, root: string, extra: string[], reque
     if (entry) video = entry.video;
   } else {
     // A video path must be a recording's or a rendered tutorial's: the one next to its step log.
-    const found = allowedLog(root, extra, video.replace(/\.mp4$/i, '.json')) ? await readHistoryEntry(video.replace(/\.mp4$/i, '.json')) : null;
-    if (!allowedEntry(root, extra, found) || path.resolve(found.video) !== video) {
+    const log = video.replace(/\.mp4$/i, '.json');
+    const found = (await allowedLog(root, extra, log)) ? await readHistoryEntry(log) : null;
+    if (!found || !(await allowedEntry(root, extra, found)) || path.resolve(found.video) !== video) {
       throw new Error('video must be a recording in the recordings folder or a tutorial Rasto rendered (see rasto_recordings)');
     }
     entry = found;
