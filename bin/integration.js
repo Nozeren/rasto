@@ -111,13 +111,27 @@ function claudeSkillsFolder() {
   return path.join(os.homedir(), '.claude', 'skills');
 }
 
+/**
+ * Runs `claude`. On Windows it is claude.cmd, which Node only starts through a shell: the arguments are then quoted
+ * for cmd.exe (ours are fixed words and the server's path; anything cmd.exe would interpret is refused).
+ */
+function runClaude(args) {
+  if (process.platform !== 'win32') return spawnSync('claude', args, { encoding: 'utf8' });
+  const quote = (arg) => {
+    if (/^[\w@.:\\/=+-]+$/.test(arg)) return arg;
+    if (/["%^&|<>!\r\n]/.test(arg)) throw new Error(`cannot pass ${arg} to claude.cmd safely`);
+    return `"${arg}"`;
+  };
+  return spawnSync(['claude', ...args].map(quote).join(' '), { encoding: 'utf8', shell: true });
+}
+
 function claudeAvailable() {
-  const probe = spawnSync('claude', ['--version'], { encoding: 'utf8' });
+  const probe = runClaude(['--version']);
   return !probe.error && probe.status === 0;
 }
 
 function claude(args) {
-  const result = spawnSync('claude', args, { encoding: 'utf8' });
+  const result = runClaude(args);
   if (result.error) throw new Error(`could not run claude: ${result.error.message}`);
   return result;
 }
@@ -135,7 +149,9 @@ function registeredServer() {
     const script = (entry.args || []).find((arg) => arg.endsWith('.js'));
     return script ? { path: script } : {};
   } catch {
-    return claude(['mcp', 'get', MCP_NAME]).status === 0 ? {} : null;
+    // Only a user-scope "rasto" counts: one in a project's .mcp.json or local scope is not ours to replace.
+    const found = claude(['mcp', 'get', MCP_NAME]);
+    return found.status === 0 && /Scope:\s*User config/i.test(found.stdout || '') ? {} : null;
   }
 }
 
@@ -193,7 +209,9 @@ function uninstall(target) {
     console.error('Usage: rasto-remote integration uninstall claude');
     return 2;
   }
-  if (claudeAvailable() && registeredServer()) {
+  if (!claudeAvailable()) {
+    console.log(`MCP server "${MCP_NAME}": unknown (the claude command was not found, so it can't be checked or removed)`);
+  } else if (registeredServer()) {
     const removed = claude(['mcp', 'remove', '--scope', 'user', MCP_NAME]);
     console.log(removed.status === 0 ? `MCP server "${MCP_NAME}": removed` : `MCP server "${MCP_NAME}": could not remove: ${removed.stderr.trim()}`);
   } else {
