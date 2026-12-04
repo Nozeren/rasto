@@ -1,0 +1,438 @@
+{
+  "title": "Your first test run in Rumo",
+  "slug": "rumo-first-run",
+  "audience": "Testers who have just been given a Rumo account and have never used it. No knowledge of BDD or Gherkin needed.",
+  "language": "en",
+  "app": {
+    "baseUrl": "http://127.0.0.1:8091",
+    "viewport": [
+      1920,
+      1080
+    ],
+    "setup": [
+      {
+        "api": {
+          "method": "POST",
+          "path": "/api/setup",
+          "body": {
+            "email": "admin@example.test",
+            "name": "Ada Admin",
+            "password": "a long password"
+          }
+        }
+      },
+      {
+        "api": {
+          "method": "POST",
+          "path": "/api/users",
+          "body": {
+            "email": "sam@example.test",
+            "name": "Sam Rivera",
+            "password": "a long password"
+          }
+        }
+      },
+      {
+        "goto": "/p/demo-shop/settings"
+      },
+      {
+        "click": "role=tab[name=\"Members\"]"
+      },
+      {
+        "select": "role=combobox[name=\"Person to add\"]",
+        "option": "Sam Rivera (sam@example.test)"
+      },
+      {
+        "click": "role=button[name=\"Add as tester\"]"
+      },
+      {
+        "waitFor": "role=combobox[name=\"Role of Sam Rivera\"]"
+      },
+      {
+        "api": {
+          "method": "DELETE",
+          "path": "/api/session"
+        }
+      },
+      {
+        "goto": "/"
+      },
+      {
+        "waitFor": "role=button[name=\"Sign in\"]"
+      }
+    ]
+  },
+  "intro": {
+    "say": "You've just been given a Rumo account, and someone has asked you to run some tests. In the next few minutes we'll do exactly that, from signing in to recording a failed test your team can act on.",
+    "learn": [
+      "What projects, features and scenarios are",
+      "How to start a test run with the right tests in it",
+      "How to record a pass and a fail, with a note",
+      "How to read where the run stands"
+    ]
+  },
+  "parts": [
+    {
+      "title": "Sign in and look around",
+      "steps": [
+        {
+          "id": "p1s1",
+          "say": "Open the Rumo link your team sent you. Type the email address your account was made with, and the password you were given.",
+          "do": [
+            {
+              "fill": "role=textbox[name=\"Email\"]",
+              "text": "sam@example.test"
+            },
+            {
+              "fill": "input[type=\"password\"]",
+              "text": "a long password"
+            }
+          ]
+        },
+        {
+          "id": "p1s2",
+          "say": "Then select Sign in.",
+          "do": [
+            {
+              "click": "role=button[name=\"Sign in\"]"
+            },
+            {
+              "waitFor": "role=heading[name=\"Projects\"]"
+            }
+          ]
+        },
+        {
+          "id": "p1s3",
+          "say": "This page lists your projects. A project is one product your team tests. Ours is Demo Shop, a small online shop. Let's open it.",
+          "do": [
+            {
+              "click": "text=Demo Shop"
+            },
+            {
+              "waitFor": "text=Pay for an order"
+            }
+          ]
+        },
+        {
+          "id": "p1s4",
+          "say": "On the left are the project's features. A feature is one area of the product, like logging in or paying for an order.",
+          "callout": {
+            "target": "role=navigation[name=\"Features\"]",
+            "text": "Features"
+          },
+          "zoom": "target"
+        },
+        {
+          "id": "p1s5",
+          "say": "Open Pay for an order. What you see is the feature's file, written in plain language so anyone on the team can read it.",
+          "do": [
+            {
+              "click": "text=Pay for an order"
+            }
+          ]
+        },
+        {
+          "id": "p1s6",
+          "say": "Each test in it is called a scenario: a short story told in steps. Given sets the scene, When is what you do, and Then is what you should see.",
+          "callout": {
+            "target": ".cm-line:has-text(\"Scenario Outline:\")",
+            "text": "A scenario"
+          },
+          "zoom": "target"
+        },
+        {
+          "id": "p1s7",
+          "say": "Words that start with an at sign are tags, labels that group scenarios. Smoke marks the few quick checks that tell you whether the basics work. We'll use it in a moment.",
+          "callout": {
+            "target": ".cm-line >> text=@smoke",
+            "text": "A tag"
+          },
+          "zoom": "target"
+        },
+        {
+          "id": "p1s8",
+          "say": "This scenario also has a table of examples: one row pays by credit card, the other by PayPal. Rumo turns each row into its own test.",
+          "callout": {
+            "target": "text=2 Examples rows",
+            "text": "Each row is a test"
+          },
+          "zoom": "target"
+        }
+      ]
+    },
+    {
+      "title": "Start a run",
+      "steps": [
+        {
+          "id": "p2s1",
+          "say": "Now let's start a run. A run is one round of testing: a named list of tests that you work through and mark. Open Runs.",
+          "do": [
+            {
+              "click": "role=link[name=\"Runs\"]"
+            },
+            {
+              "waitFor": "role=heading[name=\"New run\"]"
+            }
+          ]
+        },
+        {
+          "id": "p2s2",
+          "say": "Give the run a name your team will recognise. We'll call it Smoke check.",
+          "do": [
+            {
+              "fill": "role=textbox[name=\"Name\"]",
+              "text": "Smoke check"
+            }
+          ]
+        },
+        {
+          "id": "p2s3",
+          "say": "In Tags, type at smoke. The list below shrinks to the scenarios with that tag. That's three tests, because Pay for an order counts once per row.",
+          "do": [
+            {
+              "fill": "role=textbox[name=\"Tags\"]",
+              "text": "@smoke"
+            },
+            {
+              "waitFor": "text=2 scenarios"
+            }
+          ],
+          "callout": {
+            "target": "text=2 scenarios",
+            "text": "3 tests"
+          }
+        },
+        {
+          "id": "p2s4",
+          "say": "Under Testers, tick your own name. That assigns the tests to you, so Rumo knows they're yours to do.",
+          "do": [
+            {
+              "click": "role=checkbox[name=\"Sam Rivera\"]"
+            }
+          ]
+        },
+        {
+          "id": "p2s5",
+          "say": "The button shows how many tests the run will have. Three is right, so start the run.",
+          "do": [
+            {
+              "click": "role=button[name=\"Start the run with 3 tests\"]"
+            },
+            {
+              "waitFor": "text=0 of 3 done"
+            }
+          ]
+        },
+        {
+          "id": "p2s6",
+          "say": "Here's your run. Every test starts as Not run, and the bar at the top fills up as you record results.",
+          "callout": {
+            "target": "text=0 of 3 done",
+            "text": "Progress"
+          },
+          "zoom": "target"
+        }
+      ]
+    },
+    {
+      "title": "Record your results",
+      "steps": [
+        {
+          "id": "p3s1",
+          "say": "Select Continue to open your first test.",
+          "do": [
+            {
+              "click": "role=button[name=/^Continue: next test/]"
+            },
+            {
+              "waitFor": "role=button[name=\"Passed step 1\"]"
+            }
+          ]
+        },
+        {
+          "id": "p3s2",
+          "say": "Rumo shows the scenario's steps. Do each step in the app you're testing, then mark it here. If it worked as written, it passed.",
+          "callout": {
+            "target": "text=I am on the login page",
+            "text": "Do this step, then mark it"
+          },
+          "zoom": "target"
+        },
+        {
+          "id": "p3s3",
+          "say": "The login page opened, so the first step passed. Logging in and seeing the account worked too, so mark those passed as well.",
+          "do": [
+            {
+              "click": "role=button[name=\"Passed step 1\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 2\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 3\"]"
+            }
+          ]
+        },
+        {
+          "id": "p3s4",
+          "say": "Every step is green, so select Save as Passed. That records a result: what happened when you ran the test.",
+          "do": [
+            {
+              "click": "role=button[name=\"Save as Passed\"]"
+            },
+            {
+              "waitFor": "text=Saved as Passed"
+            }
+          ]
+        },
+        {
+          "id": "p3s5",
+          "say": "Rumo confirms what you saved and offers the next test. Select Start.",
+          "do": [
+            {
+              "click": "role=button[name=/^Start/]"
+            },
+            {
+              "waitFor": "role=button[name=\"Passed step 5\"]"
+            }
+          ]
+        },
+        {
+          "id": "p3s6",
+          "say": "This is Pay for an order, paying by credit card. Everything works, so pass all five steps and save.",
+          "do": [
+            {
+              "click": "role=button[name=\"Passed step 1\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 2\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 3\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 4\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 5\"]"
+            },
+            {
+              "click": "role=button[name=\"Save as Passed\"]"
+            },
+            {
+              "waitFor": "text=Saved as Passed"
+            }
+          ]
+        },
+        {
+          "id": "p3s7",
+          "say": "On to the last test.",
+          "do": [
+            {
+              "click": "role=button[name=/^Start/]"
+            },
+            {
+              "waitFor": "role=button[name=\"Passed step 5\"]"
+            }
+          ]
+        },
+        {
+          "id": "p3s8",
+          "say": "The same scenario, this time paying with PayPal. The first four steps go fine.",
+          "do": [
+            {
+              "click": "role=button[name=\"Passed step 1\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 2\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 3\"]"
+            },
+            {
+              "click": "role=button[name=\"Passed step 4\"]"
+            }
+          ]
+        },
+        {
+          "id": "p3s9",
+          "say": "But after paying, there's no order confirmation. That's not what the step says should happen, so mark it Failed. Rumo opens a box right under the step.",
+          "do": [
+            {
+              "click": "role=button[name=\"Failed step 5\"]"
+            }
+          ]
+        },
+        {
+          "id": "p3s10",
+          "say": "A failed result is only useful if someone can act on it. In What happened, write down what you actually saw.",
+          "do": [
+            {
+              "fill": "role=textbox[name=\"What happened\"]",
+              "text": "Paid with PayPal, then got a blank page instead of the order confirmation."
+            }
+          ]
+        },
+        {
+          "id": "p3s11",
+          "say": "Now save it. One failed step makes the whole test Failed. Rumo also tells you that was your last test.",
+          "do": [
+            {
+              "click": "role=button[name=\"Save as Failed\"]"
+            },
+            {
+              "waitFor": "text=That's every test of this run for you"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Check where the run stands",
+      "steps": [
+        {
+          "id": "p4s1",
+          "say": "Select Back to the run.",
+          "do": [
+            {
+              "click": "role=button[name=/^Back to the run/]"
+            },
+            {
+              "waitFor": "text=3 of 3 done"
+            }
+          ]
+        },
+        {
+          "id": "p4s2",
+          "say": "All three tests are done. The bar shows two passed and one failed, and each row has its result and who ran it.",
+          "callout": {
+            "target": "role=img[name=\"2 passed, 1 failed\"]",
+            "text": "2 passed, 1 failed"
+          },
+          "zoom": "target"
+        },
+        {
+          "id": "p4s3",
+          "say": "To see only what went wrong, select Failed. This is where your team starts: they open the failed test and read your note.",
+          "do": [
+            {
+              "click": "role=button[name=\"Failed 1\"]"
+            },
+            {
+              "waitFor": "text=3 · PayPal"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "outro": {
+    "say": "That's your first test run. You opened a project, started a run from a tag, and recorded a pass and a fail with a note. Next time, it's the same three moves.",
+    "recap": [
+      "A project is one product; features are its areas; scenarios are the tests, written as steps",
+      "A run is one round of testing; pick its tests with a tag like @smoke",
+      "Mark each step, then save: that's the test's result",
+      "When something fails, write what you saw in the note"
+    ]
+  }
+}
