@@ -13,7 +13,7 @@ import path from 'path';
 import type { Page } from 'playwright-core';
 import { launchChrome } from './browser';
 import { perform } from './capture';
-import { Action, actionTarget, loadScript, Script } from './script';
+import { Action, actionTarget, appUrl, checkBaseUrl, loadScript, Script } from './script';
 
 export interface CalloutCheck {
   target: string;
@@ -63,6 +63,7 @@ export async function check(
   const log = options.log ?? (() => undefined);
   const script: Script = await loadScript(scriptFile);
   const baseUrl = options.baseUrl ?? script.app.baseUrl;
+  checkBaseUrl(baseUrl);
   await fs.rm(outDir, { recursive: true, force: true });
   await fs.mkdir(outDir, { recursive: true });
   const steps = script.parts.flatMap((part) => part.steps);
@@ -83,7 +84,7 @@ export async function check(
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: 'light', reducedMotion: 'reduce', locale: script.language || 'en-US' });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
-    const resolveUrl = (target: string) => new URL(target, baseUrl).toString();
+    const resolveUrl = (target: string) => appUrl(target, baseUrl);
     const shot = async (name: string) => {
       const file = path.join(outDir, `${name}.png`);
       await page.screenshot({ path: file }).catch(() => undefined);

@@ -63,6 +63,13 @@ A Playwright selector string. Prefer roles with exact names: role=button[name="S
 role=link[name="Runs"], role=tab[name="Members"]. A regex name matches part of the name: role=button[name=/^Start/].
 Also text=New run, #id, css=.class. When a locator matches several elements the first is used (check warns).
 
+## Trust
+A script drives a real browser against the app it names, so Rasto limits what it can reach: app.baseUrl (and a
+baseUrl override) must be http or https; goto and api must stay on that origin (paths, or URLs with the same scheme,
+host and port); step ids use letters, digits, "-" and "_"; a voice is the name of a model in the Piper voices
+folder, never a path. Locators and typed text run in the app's page like a user's clicks would. Only render scripts
+you would let click through your app.
+
 ## Rules that make a good video
 - Render from a fresh app instance: the capture changes data (sign-ins, created records), and so does the check.
 - 3-5 minutes; short sentences; each concept explained the first time it appears.

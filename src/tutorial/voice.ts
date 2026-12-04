@@ -29,7 +29,10 @@ export class PiperVoice implements VoiceEngine {
 
   /** `lengthScale` > 1 speaks slower: a tutorial is easier to follow a little below conversational speed. */
   constructor(voice = DEFAULT_VOICE, private readonly lengthScale = 1.15) {
-    this.model = voice.endsWith('.onnx') ? voice : path.join(PIPER_HOME, 'voices', `${voice}.onnx`);
+    // A voice is a name of a model in the voices folder, never a path (it comes from scripts and agents).
+    const name = voice.replace(/\.onnx$/, '');
+    if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) throw new Error(`voice must be the name of a Piper voice in ${path.join(PIPER_HOME, 'voices')}, e.g. ${DEFAULT_VOICE}`);
+    this.model = path.join(PIPER_HOME, 'voices', `${name}.onnx`);
     if (!existsSync(this.model)) throw new Error(`Piper voice not found: ${this.model}`);
     this.id = `piper:${path.basename(this.model, '.onnx')}:${lengthScale}`;
   }

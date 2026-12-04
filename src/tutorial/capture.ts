@@ -16,7 +16,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import type { Locator, Page } from 'playwright-core';
 import { launchChrome } from './browser';
-import { Action, Script, actionKind, actionTarget, allSteps, captureKey } from './script';
+import { Action, Script, actionKind, actionTarget, allSteps, appUrl, captureKey, checkBaseUrl } from './script';
 
 /** A box on the page, in CSS pixels of the viewport. */
 export interface Box {
@@ -99,6 +99,7 @@ export async function capture(
 ): Promise<Timeline> {
   const log = options.log ?? (() => undefined);
   const progress = options.progress ?? (() => undefined);
+  checkBaseUrl(baseUrl);
   const key = captureKey(script, baseUrl);
   const existing = await readTimeline(outDir);
   if (existing && existing.key === key && !options.force) {
@@ -155,7 +156,7 @@ export async function capture(
       }
       return id;
     };
-    const resolveUrl = (target: string) => new URL(target, baseUrl).toString();
+    const resolveUrl = (target: string) => appUrl(target, baseUrl);
 
     // Setup, off camera.
     for (const action of script.app.setup ?? []) {

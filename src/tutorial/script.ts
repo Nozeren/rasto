@@ -83,11 +83,45 @@ export async function loadScript(file: string): Promise<Script> {
   return script;
 }
 
+/** The app's address: an http(s) URL (a script must not point the browser at files or other schemes). */
+export function checkBaseUrl(baseUrl: string): URL {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new Error(`app URL "${baseUrl}" is not a URL`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`app URL must be http or https, not ${url.protocol}`);
+  return url;
+}
+
+/**
+ * Where a goto or api action goes: a path (or URL) on the app itself. Scripts are trusted to drive the app they
+ * name, not to send the browser, or requests with its cookies, anywhere else.
+ */
+export function appUrl(target: string, baseUrl: string): string {
+  const base = checkBaseUrl(baseUrl);
+  const url = new URL(target, base);
+  if (url.origin !== base.origin) throw new Error(`"${target}" leaves the app (${base.origin}): goto and api must stay on it`);
+  return url.toString();
+}
+
 function validate(script: Script): void {
   const problems: string[] = [];
   if (!script.title) problems.push('title is missing');
   if (!script.slug || !/^[a-z0-9-]+$/.test(script.slug)) problems.push('slug must be lowercase letters, digits and dashes');
   if (!script.app?.baseUrl) problems.push('app.baseUrl is missing');
+  else {
+    try {
+      checkBaseUrl(script.app.baseUrl);
+      for (const action of [...(script.app.setup ?? []), ...(script.parts ?? []).flatMap((part) => (part.steps ?? []).flatMap((step) => step.do ?? []))]) {
+        if ('goto' in action) appUrl(action.goto, script.app.baseUrl);
+        if ('api' in action) appUrl(action.api?.path ?? '', script.app.baseUrl);
+      }
+    } catch (error) {
+      problems.push((error as Error).message);
+    }
+  }
   if (!script.intro?.say) problems.push('intro.say is missing');
   if (!script.outro?.say) problems.push('outro.say is missing');
   if (!Array.isArray(script.parts) || script.parts.length === 0) problems.push('parts is empty');
@@ -96,6 +130,7 @@ function validate(script: Script): void {
     if (!part.title) problems.push(`parts[${p}].title is missing`);
     for (const step of part.steps ?? []) {
       if (!step.id) problems.push(`a step in "${part.title}" has no id`);
+      else if (!/^[A-Za-z0-9_-]+$/.test(step.id)) problems.push(`step id "${step.id}" may only use letters, digits, "-" and "_"`);
       if (ids.has(step.id)) problems.push(`step id "${step.id}" is used twice`);
       ids.add(step.id);
       if (!step.say) problems.push(`step "${step.id}" has nothing to say`);
