@@ -91,7 +91,13 @@ export async function check(
     };
 
     try {
-      for (const action of script.app.setup ?? []) await perform(page, action, resolveUrl);
+      for (const action of script.app.setup ?? []) {
+        try {
+          await perform(page, action, resolveUrl);
+        } catch (error) {
+          throw new Error(`${JSON.stringify(action)}: ${firstLine(error)}`);
+        }
+      }
       result.setup.screenshot = await shot('00-setup');
       log('check: setup ok');
     } catch (error) {

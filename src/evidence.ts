@@ -6,7 +6,8 @@
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
-import { runFfmpeg } from './compress';
+import { spawn } from 'child_process';
+import { ffmpegPath, runFfmpeg } from './compress';
 import { requestsByStep, seconds, writeReport } from './htmlreport';
 import { HistoryEntry, listHistory, readHarRequests, readHistoryEntry } from './output';
 
@@ -135,14 +136,19 @@ export interface FramesRequest {
   width?: number;
 }
 
-async function videoLength(video: string): Promise<number> {
-  // ffmpeg prints "Duration: 00:04:09.93" for the input; no output asked, so it exits with an error after it.
-  let duration = 0;
-  await runFfmpeg(['-i', video], 0).catch((error: Error) => {
-    const match = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(error.message);
-    if (match) duration = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+function videoLength(video: string): Promise<number> {
+  // ffmpeg prints "Duration: 00:04:09.93" for its input; asked for no output, it then exits with an error.
+  return new Promise((resolve) => {
+    if (!ffmpegPath) return resolve(0);
+    const proc = spawn(ffmpegPath, ['-nostdin', '-i', video]);
+    let stderr = '';
+    proc.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+    proc.on('error', () => resolve(0));
+    proc.on('close', () => {
+      const match = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(stderr);
+      resolve(match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : 0);
+    });
   });
-  return duration;
 }
 
 /** Extracts JPEGs at the asked times into `<cache>/<video hash>/`; returns them with their times (seconds). */
@@ -165,6 +171,7 @@ export async function frames(cache: string, root: string, extra: string[], reque
   if (request.at?.length) times = request.at.map((at) => ({ at: Number(at) }));
   else if (request.every) {
     const length = await videoLength(video);
+    if (!length) throw new Error(`Could not read the length of ${video}`);
     const from = Math.max(0, request.from ?? 0);
     const to = Math.min(length, request.to ?? length);
     const every = Math.max(0.5, Number(request.every));

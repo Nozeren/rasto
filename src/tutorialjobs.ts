@@ -120,7 +120,7 @@ function runWorker(job: Job, request: WorkerRequest, stages: (Stage | 'check')[]
       if (state === 'done') {
         job.progress = 1;
         job.result = value;
-      } else job.error = String(value);
+      } else job.error = canceled.has(job.job) ? 'Canceled' : String(value);
       ctx().changed(job);
       resolve();
     };

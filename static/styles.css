@@ -420,6 +420,7 @@ main { grid-row: 3; }
 .job-line[data-state="done"] .job-text { color: var(--pass); }
 .job-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-line progress { flex: 1 1 160px; max-width: 360px; }
+.job-percent:empty { display: none; }
 .job-percent { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); min-width: 4ch; }
 .tutorial-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .tutorial-form { margin: 0; }

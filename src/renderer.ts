@@ -2845,16 +2845,26 @@ $<HTMLButtonElement>('tutorial-check').addEventListener('click', async () => {
     }
     box.append(el('b', '', result.summary ?? ''));
     if (result.setup?.status === 'error') box.append(el('div', 'notice', `Setup failed: ${result.setup.error}`));
+    // Problems first, in full; the steps that ran fine folded away.
     const list = el('ol');
+    const passed = el('ol');
     for (const step of result.steps ?? []) {
       const item = el('li');
       item.dataset.status = step.status;
       const mark = step.status === 'ok' ? '✓' : step.status === 'error' ? '✗' : '–';
       item.append(document.createTextNode(`${mark} ${step.id}${step.status === 'skipped' ? ' (skipped)' : ''}${step.error ? `: ${step.error}` : ''}`));
       for (const warning of step.warnings ?? []) item.append(el('div', 'warn', warning));
-      list.append(item);
+      if (step.status === 'skipped') continue;
+      (step.status === 'ok' && !step.warnings?.length ? passed : list).append(item);
     }
-    box.append(list);
+    if (list.childElementCount) box.append(list);
+    const skipped = (result.steps ?? []).filter((step) => step.status === 'skipped').length;
+    if (skipped) box.append(el('div', 'hint', `${plural(skipped, 'step')} after it skipped: they depend on it.`));
+    if (passed.childElementCount) {
+      const fold = el('details');
+      fold.append(el('summary', '', `${plural(passed.childElementCount, 'step')} ran without a problem`), passed);
+      box.append(fold);
+    }
     if (result.folder) box.append(el('div', 'hint', `Screenshots: ${result.folder}`));
     setStatus(result.ok ? `Check passed. ${result.summary ?? ''}` : `Check found a problem. ${result.summary ?? ''}`, result.ok ? 'ok' : 'error');
   } finally {
@@ -2885,12 +2895,14 @@ window.recorder.onTutorialJob((job) => {
   const percent = Math.round(job.progress * 100);
   const title = job.title ? `“${job.title}”` : 'the tutorial';
   line.hidden = false;
-  line.dataset.state = job.state;
+  const check = job.result?.check as { ok?: boolean; summary?: string } | undefined;
+  const checkFailed = job.kind === 'check' && job.state === 'done' && check?.ok === false;
+  line.dataset.state = checkFailed ? 'error' : job.state;
   let text: string;
   if (job.state === 'error') text = `${job.kind === 'check' ? 'Check' : 'Render'} of ${title} failed: ${job.error ?? ''}`;
   else if (job.state === 'done') {
     const length = job.result?.plan && typeof job.result.plan === 'object' ? (job.result.plan as { length?: number }).length : undefined;
-    text = job.kind === 'check' ? `Checked ${title}.` : `Rendered ${title}${length ? ` (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, '0')})` : ''}.`;
+    text = job.kind === 'check' ? (checkFailed ? `Check of ${title} found a problem: ${check?.summary ?? ''}` : `Checked ${title}: ${check?.summary ?? 'all steps ran'}`) : `Rendered ${title}${length ? ` (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, '0')})` : ''}.`;
   } else text = `${job.kind === 'check' ? 'Checking' : 'Rendering'} ${title}: ${STAGE_LABEL[job.stage] ?? job.stage}`;
   $<HTMLSpanElement>('job-text').textContent = text;
   const bar = $<HTMLProgressElement>('job-progress');
