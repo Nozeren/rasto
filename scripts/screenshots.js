@@ -88,10 +88,12 @@ async function shot(name, { js = '', delay = 800, target = 'main' } = {}) {
 }
 
 /** The HTML report of the run, as the person it is sent to opens it: in a browser window of its own. */
-async function reportShot(file) {
+async function reportShot(file, at) {
   const win = new electron.BrowserWindow({ width: 1200, height: 820, show: false, webPreferences: { offscreen: true } });
   win.setContentSize(1200, 820);
   await win.loadFile(file);
+  // The embedded video at the failure, not on its first frame.
+  await win.webContents.executeJavaScript(`document.querySelector('video').currentTime = ${at}`);
   await wait(1500);
   const image = await win.webContents.capturePage();
   fs.writeFileSync(path.join(OUT, 'screenshots', 'report.png'), image.toPNG());
@@ -236,7 +238,7 @@ async function run() {
   await wait(1000);
   fs.mkdirSync(path.join(OUT, 'screenshots'), { recursive: true });
   const shop = await openShop();
-  await shop.evaluate("setup(1, 'card')");
+  await shop.evaluate("setup(2, 'card')");
 
   const feature = fs.readFileSync(path.join(FIXTURES, 'checkout.feature'), 'utf-8');
   const $ = (id) => `document.getElementById('${id}')`;
@@ -258,7 +260,7 @@ async function run() {
   await remote('record', path.join(FIXTURES, 'checkout.feature'), '--tab', 'Demo Shop', '--subject', 'checkout', '--config', 'staging_chrome');
   await wait(800);
   await mainWindow().webContents.executeJavaScript('window.recorder.hudOpen()');
-  await playCase(shop, 1, 'card', 'pass', () => shot('hud', { target: 'hud', delay: 300 }));
+  await playCase(shop, 2, 'card', 'pass', () => shot('hud', { target: 'hud', delay: 300 }));
   await playCase(shop, 3, 'paypal', 'fail');
   let status;
   for (let i = 0; i < 60 && !status?.saved; i++) { await wait(1000); status = await remote('status'); }
@@ -281,7 +283,7 @@ async function run() {
 
   shop.close();
 
-  await reportShot(status.saved.replace(/\.mp4$/, '.html'));
+  await reportShot(status.saved.replace(/\.mp4$/, '.html'), failedAt);
   await makeGif(status.saved);
 }
 

@@ -13,5 +13,5 @@ Feature: Checkout
 
     Examples:
       | items | method      |
-      | 1     | credit card |
+      | 2     | credit card |
       | 3     | PayPal      |
