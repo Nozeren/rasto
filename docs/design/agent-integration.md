@@ -34,7 +34,7 @@ New, shared by tutorials and testing (an agent's eyes on any recording or tutori
 
 | Tool | Route | Input | Output |
 |---|---|---|---|
-| `rasto_frames` | `POST /frames` | `video` (path) or `recording` (id/path from `rasto_recordings`), and `at` (seconds[]) or `step` (case + step) or `every` (seconds, with `from?`/`to?`), `width?` (default 960) | Paths of extracted JPEGs (under the user-data cache), each with its time. At most 60 per call, 200 at `width` ≤ 480; beyond that `truncated: true` and `next.from` to page on |
+| `rasto_frames` | `POST /frames` | `video` (path) or `recording` (id/path from `rasto_recordings`), and `at` (seconds[]) or `step` (case + step number, or a tutorial step id) or `every` (seconds, with `from?`/`to?`), `width?` (default 960) | Paths of extracted JPEGs (under the user-data cache), each with its time. At most 60 per call, 200 at `width` ≤ 480; beyond that `truncated: true` and `next.from` to page on |
 
 New, testing evidence:
 
