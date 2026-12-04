@@ -22,7 +22,7 @@ import { HotkeyAction, loadSettings, OutputSettings, Preferences, remember, save
 import { credentialSource, loadCase, loadRun, parseCaseId, parseRunId, setCredentials, testConnection } from './testrail';
 import { postRecording, RumoConfig, testConnection as testRumoConnection } from './rumo';
 import { evidence, frames, listRecordings } from './evidence';
-import { cancelJob, checkScript, describeJob, findJob, Job, recentJobs, renderedLogs, renderScript, setupTutorialJobs } from './tutorialjobs';
+import { cancelJob, checkScript, describeJob, findJob, Job, prune, recentJobs, renderedLogs, renderScript, setupTutorialJobs, stopAllJobs } from './tutorialjobs';
 import { EXAMPLE, FORMAT } from './tutorial/schema';
 import { appendChunk, beginCapture, discardUnsaved, endCapture, isCapturing, listUnsaved, writeSnapshot } from './unsaved';
 
@@ -637,8 +637,13 @@ function jobLine(job: Job) {
 setupTutorialJobs({
   userData: () => app.getPath('userData'),
   root: () => settings.output.root,
-  changed: (job) => mainWindow?.webContents.send('tutorial-job', jobLine(job)),
-  rendered: () => mainWindow?.webContents.send('history-changed'),
+  // The window may be closed while the app runs on (macOS): then there is no one to tell.
+  changed: (job) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tutorial-job', jobLine(job));
+  },
+  rendered: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('history-changed');
+  },
 });
 
 const STAGE_NAMES = ['capture', 'voice', 'compose'] as const;
@@ -692,25 +697,41 @@ async function tutorialStatus(id?: string): Promise<unknown> {
 }
 
 async function tutorialCancel(id?: string): Promise<unknown> {
-  const job = cancelJob(id);
+  const { job, finished } = cancelJob(id);
   if (!job) return { ok: false, error: id ? `No job ${id}` : 'No job is running or queued' };
-  if (job.state === 'done') return { ok: false, error: `Job ${job.job} has already finished` };
+  if (finished) return { ok: false, error: `Job ${job.job} has already finished (${job.state === 'done' ? 'done' : job.error ?? 'error'})` };
   return { ok: true, job: job.job, state: job.state, note: 'Stages that finished before the cancel stay cached.' };
+}
+
+/** A number field of a request: absent, or a finite number (else the request is refused, not silently ignored). */
+function numberField(body: Record<string, unknown>, name: string): number | undefined {
+  if (body[name] === undefined || body[name] === null) return undefined;
+  const value = Number(body[name]);
+  if (typeof body[name] === 'boolean' || body[name] === '' || !Number.isFinite(value)) throw new Error(`${name} must be a number`);
+  return value;
 }
 
 async function remoteFrames(body: Record<string, unknown>): Promise<unknown> {
   try {
-    const at = Array.isArray(body.at) ? body.at.map(Number) : body.at !== undefined ? [Number(body.at)] : undefined;
-    const step = body.step && typeof body.step === 'object' ? (body.step as { case?: string; step: number | string }) : undefined;
+    const at = Array.isArray(body.at) ? body.at.map((value, i) => numberField({ [`at[${i}]`]: value }, `at[${i}]`) as number) : body.at !== undefined ? [numberField(body, 'at') as number] : undefined;
+    let step: { case?: string; step: number | string } | undefined;
+    if (body.step !== undefined) {
+      const given = body.step as { case?: unknown; step?: unknown };
+      if (!given || typeof given !== 'object' || (typeof given.step !== 'number' && typeof given.step !== 'string') || given.step === '') {
+        throw new Error('step must be { case?, step }: step is a step number (as rasto_evidence lists it) or a tutorial step id');
+      }
+      step = { case: given.case !== undefined ? String(given.case) : undefined, step: given.step };
+    }
+    await prune().catch(() => undefined);
     const result = await frames(path.join(app.getPath('userData'), 'frames'), settings.output.root, await renderedLogs(), {
       video: body.video ? String(body.video) : undefined,
       recording: body.recording ? String(body.recording) : undefined,
       at,
-      every: body.every !== undefined ? Number(body.every) : undefined,
-      from: body.from !== undefined ? Number(body.from) : undefined,
-      to: body.to !== undefined ? Number(body.to) : undefined,
+      every: numberField(body, 'every'),
+      from: numberField(body, 'from'),
+      to: numberField(body, 'to'),
       step,
-      width: body.width !== undefined ? Number(body.width) : undefined,
+      width: numberField(body, 'width'),
     });
     return { ok: true, ...result };
   } catch (error) {
@@ -959,6 +980,8 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  // A render or check still running: its worker stops, closing its Chrome and removing its half-written files.
+  stopAllJobs();
   // Synchronous: the app exits before an async clean-up would finish, and a stale file points the CLI at a dead port.
   rmSync(remoteInfoPath(), { force: true });
 });

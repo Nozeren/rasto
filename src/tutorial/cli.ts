@@ -2,7 +2,7 @@
  * The tutorial pipeline from the command line (plain Node, no Electron):
  *
  *   npm run tutorial -- <script.json> [--stage capture|voice|compose|all] [--out <dir>] [--base-url <url>]
- *                       [--voice <piper voice or .onnx>] [--output <file.mp4>] [--force] [--from <s>] [--to <s>]
+ *                       [--voice <piper voice name>] [--output <file.mp4>] [--force] [--from <s>] [--to <s>]
  *                       [--display-host rumo.example.com] [--eyebrow "For new testers"] [--next "Report a bug"]
  *
  * Stages are cached in the work folder (default tutorial-output/<slug>/): capture is reused while the actions stay the
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
   if (args.stage === 'capture' || args.stage === 'all') await capture(script, out, baseUrl, { force: args.force, log });
   if (args.stage === 'voice' || args.stage === 'all') await voice(script, out, new PiperVoice(args.voice), { log });
   if (args.stage === 'compose' || args.stage === 'all') {
-    const result = await compose(script, out, { output: args.output, log, from: args.from, to: args.to, displayHost: args.displayHost, eyebrow: args.eyebrow, next: args.next });
+    const result = await compose(script, out, { output: args.output, baseUrl, log, from: args.from, to: args.to, displayHost: args.displayHost, eyebrow: args.eyebrow, next: args.next });
     log(`video ${result.video} (${result.duration.toFixed(1)} s, rendered in ${result.seconds.toFixed(0)} s)`);
     log(`captions ${result.srt}`);
     log(`chapters ${result.chapters}`);

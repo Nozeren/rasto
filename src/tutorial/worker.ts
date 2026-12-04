@@ -4,6 +4,7 @@
  *   { type: 'log', line } · { type: 'progress', stage, fraction } · { type: 'done', result } · { type: 'error', error }
  */
 import path from 'path';
+import { abortAll } from './abort';
 import { capture } from './capture';
 import { check } from './check';
 import { compose } from './compose';
@@ -43,15 +44,27 @@ async function run(request: WorkerRequest): Promise<unknown> {
   }
   if (!request.stages.includes('compose')) return { title: script.title, slug: script.slug, workDir: path.resolve(request.workDir) };
   progress('compose')(0);
-  const result = await compose(script, request.workDir, { output: request.output, log, progress: progress('compose'), displayHost: request.displayHost });
+  const result = await compose(script, request.workDir, { output: request.output, baseUrl, log, progress: progress('compose'), displayHost: request.displayHost });
   const narration = allSteps(script).map((step) => ({ id: step.id, say: step.say }));
   return { title: script.title, slug: script.slug, ...result, workDir: path.resolve(request.workDir), narration };
 }
 
+// Canceled (or the app quits): close the browser, stop ffmpeg, remove half-written files, then leave. Nothing is
+// reported: the app knows it canceled the job.
+let stopping = false;
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  void abortAll().finally(() => process.exit(143));
+};
+process.on('SIGTERM', stop);
+// The app went away without telling us (crash, kill): don't keep rendering for nobody.
+process.on('disconnect', stop);
+
 process.once('message', (request: WorkerRequest) => {
   run(request)
-    .then((result) => send({ type: 'done', result }))
-    .catch((error: unknown) => send({ type: 'error', error: error instanceof Error ? error.message : String(error) }))
+    .then((result) => !stopping && send({ type: 'done', result }))
+    .catch((error: unknown) => !stopping && send({ type: 'error', error: error instanceof Error ? error.message : String(error) }))
     // Let the last message reach the parent before leaving.
     .finally(() => setTimeout(() => process.exit(0), 50));
 });

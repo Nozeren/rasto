@@ -20,7 +20,8 @@ import { Box, Timeline, readTimeline } from './capture';
 import { CURSOR_HOTSPOT, CardSpec, COLORS, Graphics, HEIGHT, LAYOUT, WIDTH } from './graphics';
 import { CARD_CROSSFADE, FPS, Plan, Point, View, buildPlan, easeInOut, evalMove } from './plan';
 import { Image, Rect, cloneImage, createImage, decodePng, drawHighlight, drawRing, drawSprite, hexColor, mix, resize, roundedCorners, sampleInto } from './raster';
-import { Script } from './script';
+import { captureKey, Script } from './script';
+import { onAbort } from './abort';
 import { VoiceTrack, narration, readVoiceTrack, readWav, wavBytes } from './voice';
 
 const LOUDNESS = { I: -16, TP: -1.5, LRA: 11 };
@@ -69,12 +70,17 @@ export async function compose(
     displayHost?: string;
     eyebrow?: string;
     next?: string;
+    /** The URL the capture ran against: compose refuses a capture made for other actions or another app. */
+    baseUrl?: string;
   } = {},
 ): Promise<ComposeResult> {
   const log = options.log ?? (() => undefined);
   const started = Date.now();
   const timeline = await readTimeline(outDir);
   if (!timeline) throw new Error('no capture yet: run the capture stage first');
+  if (timeline.key !== captureKey(script, options.baseUrl ?? script.app.baseUrl)) {
+    throw new Error("the script's actions, callouts, viewport or app URL changed since the capture: run the capture stage again");
+  }
   const track = await readVoiceTrack(outDir);
   if (!track) throw new Error('no voice yet: run the voice stage first');
   for (const segment of narration(script)) {
@@ -97,17 +103,23 @@ export async function compose(
   log(`compose: graphics ready (${art.cards.size} cards, ${art.captions.size} captions)`);
 
   const audio = await prepareAudio(plan, outDir, log);
+  // Everything is written under temporary names and renamed at the end: a canceled or failed render leaves nothing
+  // half-written next to the output, and never replaces an earlier video with a broken one.
   const srt = `${base}.srt`;
-  await fs.writeFile(srt, toSrt(plan.captions));
   const chaptersFile = `${base}.chapters.md`;
-  await fs.writeFile(chaptersFile, toChaptersMd(script, plan));
+  const parts = { video: `${base}.part.mp4`, srt: `${srt}.part`, chapters: `${chaptersFile}.part` };
+  const removeParts = () => Promise.all(Object.values(parts).map((file) => fs.rm(file, { force: true })));
+  const forget = onAbort(removeParts);
+  await fs.writeFile(parts.srt, toSrt(plan.captions));
+  await fs.writeFile(parts.chapters, toChaptersMd(script, plan));
   const meta = path.join(outDir, 'chapters.ffmeta');
   await fs.writeFile(meta, toFfmetadata(script, plan));
 
   const renderer = new Renderer(plan, timeline, outDir, art, address);
   const first = Math.max(0, Math.floor((options.from ?? 0) * FPS));
   const last = Math.min(Math.ceil(plan.duration * FPS), options.to !== undefined ? Math.ceil(options.to * FPS) : Infinity);
-  const encoder = startEncoder(output, audio, meta, first / FPS);
+  const encoder = startEncoder(parts.video, audio, meta, first / FPS);
+  const stopEncoder = onAbort(() => encoder.proc.kill('SIGKILL'));
   let frames = 0;
   try {
     for (let n = first; n < last; n++) {
@@ -122,8 +134,16 @@ export async function compose(
     }
     encoder.proc.stdin.end();
     await encoder.done;
+    stopEncoder();
+    await fs.rename(parts.video, output);
+    await fs.rename(parts.srt, srt);
+    await fs.rename(parts.chapters, chaptersFile);
+    forget();
   } catch (error) {
     encoder.proc.kill();
+    stopEncoder();
+    forget();
+    await removeParts();
     throw error;
   }
   const seconds = (Date.now() - started) / 1000;

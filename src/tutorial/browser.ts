@@ -5,6 +5,7 @@
 import { existsSync } from 'fs';
 import type { Browser } from 'playwright-core';
 import { chromium } from 'playwright-core';
+import { onAbort } from './abort';
 
 const CANDIDATES = [
   process.env.RASTO_CHROME,
@@ -21,6 +22,20 @@ export function chromePath(): string {
   return found;
 }
 
-export function launchChrome(): Promise<Browser> {
-  return chromium.launch({ executablePath: chromePath(), headless: true, args: ['--hide-scrollbars', '--force-color-profile=srgb'] });
+/**
+ * Playwright's own signal handlers are off: on a cancel, the worker's handler closes the browser through onAbort and
+ * then exits (Playwright's would close Chrome and leave the job running into errors).
+ */
+export async function launchChrome(): Promise<Browser> {
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--hide-scrollbars', '--force-color-profile=srgb'],
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
+  const forget = onAbort(() => browser.close());
+  browser.on('disconnected', forget);
+  return browser;
 }
