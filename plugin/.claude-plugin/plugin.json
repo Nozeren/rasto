@@ -1,0 +1,10 @@
+{
+  "name": "rasto",
+  "displayName": "Rasto",
+  "version": "0.2.0",
+  "description": "Drive Rasto from Claude: record test runs with evidence, triage failures into bug reports, check videos before sharing, and make narrated how-to videos of web apps. Needs the Rasto app running with Settings > Remote control on.",
+  "author": { "name": "Nozeren" },
+  "repository": "https://github.com/Nozeren/rasto",
+  "license": "MIT",
+  "keywords": ["testing", "screen-recording", "tutorials", "mcp", "gherkin"]
+}

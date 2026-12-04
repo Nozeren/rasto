@@ -1,0 +1,12 @@
+{
+  "name": "rasto",
+  "description": "Rasto's Claude Code plugin: MCP tools and skills for recording tests and making tutorials.",
+  "owner": { "name": "Nozeren" },
+  "plugins": [
+    {
+      "name": "rasto",
+      "source": "./plugin",
+      "description": "Record test runs, triage failures, check videos before sharing, and make narrated how-to videos with Rasto."
+    }
+  ]
+}

@@ -448,6 +448,42 @@ claude mcp add rasto -- node path/to/rasto/bin/rasto-mcp.js
 `RASTO_USER_DATA=<folder>` points the CLI and the MCP server at another profile, e.g. a development Rasto started with
 `npx electron . --user-data-dir=<folder>`.
 
+## Using Rasto from Claude
+
+Rasto has no AI of its own. A Claude agent drives it through the MCP server above, and Rasto ships two **skills** that
+teach the agent how to use it well:
+
+- **rasto-testing**: record a test run with notes that say what is being checked, pass or fail with a reason; after a
+  Fail, read the evidence and the frames around the failing step and draft a bug report; check a video for secrets and
+  personal data before it is shared.
+- **rasto-tutorials**: make a narrated how-to video of a web app. The agent explores the app, writes the lesson script
+  (`script.json`), checks it, shows you the narration, has Rasto render it, then reviews the frames and tests the
+  video on a sub-agent that learns the task from it alone.
+
+**Install** (Claude Code, user scope), from a checkout:
+
+```bash
+rasto-remote integration install claude     # registers the MCP server and copies the skills to ~/.claude/skills/rasto-*
+rasto-remote integration status             # what is installed, and whether it is current
+rasto-remote integration uninstall claude
+rasto-remote skill testing                  # print a skill (any agent can read it)
+```
+
+Install again after updating Rasto: it changes only what is out of date and says what it did. Or install it as a
+**plugin**, without a checkout (Claude Code 2.1.275 or later):
+
+```
+/plugin install rasto --marketplace Nozeren/rasto
+```
+
+Then keep Rasto open with **⚙ Settings → Remote control** on and ask in plain words: *"Record this test with Rasto:
+checkout.feature, in the localhost:3000 tab"*, *"Why did the last run fail? Draft a bug report"*, *"Is this video safe
+to share?"*, *"Make a 4-minute tutorial of how a new tester runs their first test run in our app, running at
+localhost:8091"*.
+
+The skills live in [`skills/`](skills); [`plugin/`](plugin) holds copies of them and of the MCP server
+(`node bin/integration.js integration sync-plugin` refreshes it).
+
 ## Recording pytest-bdd scenarios
 
 [`integrations/pytest/pytest_rasto.py`](integrations/pytest/pytest_rasto.py) is a pytest plugin that records every
