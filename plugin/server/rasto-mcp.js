@@ -114,7 +114,7 @@ const TOOLS = [
         script: { type: 'string', description: 'Absolute path of the script.json' },
         baseUrl: { type: 'string', description: 'Capture against this URL instead of app.baseUrl (optional)' },
         stages: { type: 'array', items: { type: 'string', enum: ['capture', 'voice', 'compose'] }, description: 'Stages to run (default all; unchanged ones are reused from cache)' },
-        voice: { type: 'string', description: 'Piper voice name or .onnx path (default en_US-ryan-high)' },
+        voice: { type: 'string', description: 'Piper voice name, a model in the Piper voices folder (default en_US-ryan-high)' },
         output: { type: 'string', description: 'Absolute .mp4 path (optional)' },
         displayHost: { type: 'string', description: 'Host shown in the video\'s address bar instead of the real one, e.g. app.example.com (optional; else app.displayHost)' },
       },
