@@ -41,6 +41,24 @@ export async function listRecordings(root: string, extra: string[], options: { l
   }));
 }
 
+const inside = (folder: string, file: string) => {
+  const relative = path.relative(path.resolve(folder), path.resolve(file));
+  return !!relative && !relative.startsWith('..') && !path.isAbsolute(relative);
+};
+
+/**
+ * Only Rasto's own recordings are read: step logs under the recordings folder (root) or tutorials Rasto rendered
+ * (`extra`, from its list), whose video sits next to the log. Nothing else on disk is reachable through an id or path.
+ */
+function allowedLog(root: string, extra: string[], log: string): boolean {
+  const resolved = path.resolve(log);
+  return inside(root, resolved) || extra.some((known) => path.resolve(known) === resolved);
+}
+
+function allowedEntry(root: string, extra: string[], entry: HistoryEntry | null): entry is HistoryEntry {
+  return !!entry && allowedLog(root, extra, entry.log) && path.dirname(path.resolve(entry.video)) === path.dirname(path.resolve(entry.log));
+}
+
 /**
  * Finds a recording by id (from listRecordings), by the path of its .json, .mp4 or .html, or the latest one when
  * `recording` is empty.
@@ -54,9 +72,11 @@ export async function findRecording(root: string, extra: string[], recording?: s
   const candidates = path.isAbsolute(recording)
     ? [recording.replace(/\.(mp4|html|har)$/i, '.json')]
     : [path.join(root, `${recording}.json`), path.join(root, recording.replace(/\.(mp4|json)$/i, '') + '.json')];
-  for (const log of candidates) {
-    const entry = await readHistoryEntry(log.endsWith('.json') ? log : `${log}.json`);
-    if (entry) return entry;
+  for (const candidate of candidates) {
+    const log = candidate.endsWith('.json') ? candidate : `${candidate}.json`;
+    if (!allowedLog(root, extra, log)) continue;
+    const entry = await readHistoryEntry(log);
+    if (allowedEntry(root, extra, entry)) return entry;
   }
   throw new Error(`No recording "${recording}": use an id from rasto_recordings, or the path of its .mp4 or .json`);
 }
@@ -75,7 +95,8 @@ export async function evidence(root: string, extra: string[], recording?: string
   const requests = entry.har ? await readHarRequests(entry.har).catch(() => []) : [];
   const byStep = requestsByStep(entry.cases, requests);
   let report: string | undefined;
-  if (entry.kind !== 'tutorial') {
+  // The report is written next to the log: only inside the recordings folder.
+  if (entry.kind !== 'tutorial' && inside(root, entry.log)) {
     report = entry.log.replace(/\.json$/, '.html');
     const fresh = await fs.stat(report).then((r) => fs.stat(entry.log).then((l) => r.mtimeMs >= l.mtimeMs)).catch(() => false);
     if (!fresh) report = await writeReport(entry.log).catch(() => undefined);
@@ -159,7 +180,12 @@ export async function frames(cache: string, root: string, extra: string[], reque
     if (!request.video) entry = await findRecording(root, extra, request.recording);
     if (entry) video = entry.video;
   } else {
-    entry = await readHistoryEntry(video.replace(/\.mp4$/i, '.json'));
+    // A video path must be a recording's or a rendered tutorial's: the one next to its step log.
+    const found = allowedLog(root, extra, video.replace(/\.mp4$/i, '.json')) ? await readHistoryEntry(video.replace(/\.mp4$/i, '.json')) : null;
+    if (!allowedEntry(root, extra, found) || path.resolve(found.video) !== video) {
+      throw new Error('video must be a recording in the recordings folder or a tutorial Rasto rendered (see rasto_recordings)');
+    }
+    entry = found;
   }
   const stat = await fs.stat(video).catch(() => null);
   if (!stat) throw new Error(`No video at ${video}`);
