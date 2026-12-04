@@ -13,7 +13,7 @@ import { DEFAULT_VOICE, PiperVoice, voice } from './voice';
 export type Stage = 'capture' | 'voice' | 'compose';
 
 export type WorkerRequest =
-  | { kind: 'check'; script: string; baseUrl?: string; outDir: string }
+  | { kind: 'check'; script: string; baseUrl?: string; strict?: boolean; outDir: string }
   | { kind: 'render'; script: string; baseUrl?: string; stages: Stage[]; voice?: string; output: string; workDir: string; displayHost?: string };
 
 export type WorkerMessage =
@@ -27,7 +27,7 @@ const log = (line: string) => send({ type: 'log', line });
 
 async function run(request: WorkerRequest): Promise<unknown> {
   if (request.kind === 'check') {
-    return check(request.script, request.outDir, { baseUrl: request.baseUrl, log, progress: (fraction) => send({ type: 'progress', stage: 'check', fraction }) });
+    return check(request.script, request.outDir, { baseUrl: request.baseUrl, strict: request.strict, log, progress: (fraction) => send({ type: 'progress', stage: 'check', fraction }) });
   }
   const script = await loadScript(request.script);
   const baseUrl = request.baseUrl ?? script.app.baseUrl;

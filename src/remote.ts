@@ -33,6 +33,8 @@ export interface RemoteHandlers {
   tutorialRender(body: Record<string, unknown>): Promise<unknown>;
   /** GET /tutorial/status?job= */
   tutorialStatus(job?: string): Promise<unknown>;
+  /** POST /tutorial/cancel { job? } */
+  tutorialCancel(job?: string): Promise<unknown>;
   /** POST /frames { video | recording, at | every | step, width? } */
   frames(body: Record<string, unknown>): Promise<unknown>;
   /** GET /recordings?limit=&filter= */
@@ -79,6 +81,10 @@ async function route(request: http.IncomingMessage, handlers: RemoteHandlers): P
   if (key === 'POST /tutorial/check') return [200, await handlers.tutorialCheck(await readBody(request))];
   if (key === 'POST /tutorial/render') return [200, await handlers.tutorialRender(await readBody(request))];
   if (key === 'GET /tutorial/status') return [200, await handlers.tutorialStatus(query('job'))];
+  if (key === 'POST /tutorial/cancel') {
+    const job = (await readBody(request)).job;
+    return [200, await handlers.tutorialCancel(job ? String(job) : undefined)];
+  }
   if (key === 'POST /frames') return [200, await handlers.frames(await readBody(request))];
   if (key === 'GET /recordings') {
     const limit = query('limit');

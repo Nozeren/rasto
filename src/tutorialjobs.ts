@@ -30,6 +30,10 @@ export interface Job {
   result?: unknown;
 }
 
+/** The worker of a running job, to cancel it; canceled ids, so a queued job is skipped. */
+const workers = new Map<string, ReturnType<typeof fork>>();
+const canceled = new Set<string>();
+
 export interface RenderOptions {
   script: string;
   baseUrl?: string;
@@ -90,6 +94,10 @@ function newJob(kind: JobKind, script: string, title: string): Job {
 /** Runs the worker for `job`; resolves when it ends (never rejects: the job records the error). */
 function runWorker(job: Job, request: WorkerRequest, stages: (Stage | 'check')[]): Promise<void> {
   return new Promise((resolve) => {
+    if (canceled.has(job.job)) {
+      resolve();
+      return;
+    }
     job.state = 'running';
     job.stage = stages[0];
     ctx().changed(job);
@@ -130,8 +138,12 @@ function runWorker(job: Job, request: WorkerRequest, stages: (Stage | 'check')[]
       } else if (message.type === 'done') finish('done', message.result);
       else if (message.type === 'error') finish('error', message.error);
     });
+    workers.set(job.job, child);
     child.on('error', (error) => finish('error', error.message));
-    child.on('exit', (code) => finish('error', `The tutorial engine stopped (exit code ${code})${job.log.length ? `: ${job.log[job.log.length - 1]}` : ''}`));
+    child.on('exit', (code) => {
+      workers.delete(job.job);
+      finish('error', canceled.has(job.job) ? 'Canceled' : `The tutorial engine stopped (exit code ${code})${job.log.length ? `: ${job.log[job.log.length - 1]}` : ''}`);
+    });
     child.send(request);
   });
 }
@@ -141,13 +153,13 @@ function enqueue(work: () => Promise<void>): void {
 }
 
 /** A dry run of the script; resolves with the check's result when it is done (it waits for jobs before it). */
-export async function checkScript(script: string, baseUrl?: string): Promise<Job> {
+export async function checkScript(script: string, baseUrl?: string, strict?: boolean): Promise<Job> {
   const { slug, title } = await readSlug(script);
   const job = newJob('check', script, title);
   const outDir = path.join(ctx().userData(), 'tutorials', 'checks', `${slug}-${job.job}`);
   return new Promise((resolve) => {
     enqueue(async () => {
-      await runWorker(job, { kind: 'check', script, baseUrl, outDir }, ['check']);
+      await runWorker(job, { kind: 'check', script, baseUrl, strict, outDir }, ['check']);
       resolve(job);
     });
   });
@@ -241,6 +253,31 @@ export async function renderedLogs(): Promise<string[]> {
   if (!context) return [];
   const index = path.join(context.userData(), 'tutorials', 'rendered.json');
   return JSON.parse(await fs.readFile(index, 'utf-8').catch(() => '[]'));
+}
+
+/**
+ * Stops a job: a running one's worker is killed (its Chrome and ffmpeg with it), a queued one never starts. Cached
+ * stages that finished stay cached. Default: the running job.
+ */
+export function cancelJob(id?: string): Job | undefined {
+  const job = id ? jobs.find((j) => j.job === id) : jobs.find((j) => j.state === 'running') ?? jobs.find((j) => j.state === 'queued');
+  if (!job || job.state === 'done' || job.state === 'error') return job;
+  canceled.add(job.job);
+  const worker = workers.get(job.job);
+  if (worker) worker.kill();
+  else {
+    job.state = 'error';
+    job.stage = 'error';
+    job.error = 'Canceled';
+    job.finishedAt = new Date().toISOString();
+    ctx().changed(job);
+  }
+  return job;
+}
+
+/** The recent jobs, newest first, in short. */
+export function recentJobs(limit = 10): Record<string, unknown>[] {
+  return jobs.slice(-limit).reverse().map((job) => ({ job: job.job, kind: job.kind, title: job.title, script: job.script, state: job.state, stage: job.stage, progress: Math.round(job.progress * 1000) / 1000, startedAt: job.startedAt, ...(job.error ? { error: job.error } : {}) }));
 }
 
 export function findJob(id?: string): Job | undefined {

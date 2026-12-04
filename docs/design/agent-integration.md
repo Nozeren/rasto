@@ -25,15 +25,16 @@ New, tutorials (the engine in `src/tutorial/`, run by the Rasto app, not by the 
 | Tool | Route | Input | Output |
 |---|---|---|---|
 | `rasto_tutorial_schema` | `GET /tutorial/schema` | – | The script.json format with every field documented, and one small complete example |
-| `rasto_tutorial_check` | `POST /tutorial/check` | `script` (path), `baseUrl?` | Dry run: setup + every step headless; per step `ok`/`error`, the screenshot path after it, and whether each callout target was found exactly once |
+| `rasto_tutorial_check` | `POST /tutorial/check` | `script` (path), `baseUrl?`, `strict?` (default true) | Dry run: setup + every step headless; per step `ok`/`error`/`skipped` (stops at the first error), the screenshot path after it, and whether each callout target was found exactly once. Strict: every element a click, fill, hover or select uses must be exactly one visible element, else the step fails; `strict: false` makes that a warning |
 | `rasto_tutorial_render` | `POST /tutorial/render` | `script`, `baseUrl?`, `stages?` (`capture`,`voice`,`compose`; default all, cached stages reused), `voice?`, `output?`, `displayHost?` | `{ job }` at once; the render runs in the background |
-| `rasto_tutorial_status` | `GET /tutorial/status?job=` | `job?` (default latest) | stage, progress 0-1, log tail, and when done: video, `.srt`, chapters `.md`, plan summary (length, pauses > 1.2 s) |
+| `rasto_tutorial_status` | `GET /tutorial/status?job=` | `job?` (default latest) | state, stage, progress 0-1, log tail, and when done: video, `.srt`, chapters `.md`, plan summary (length, chapters, each step's start/end and voice span, pauses > 1.2 s). Without `job`: also `jobs`, the recent jobs in short |
+| `rasto_tutorial_cancel` | `POST /tutorial/cancel` | `job?` (default the running one, else the next queued) | Stops it (its Chrome and ffmpeg too); stages finished before stay cached |
 
 New, shared by tutorials and testing (an agent's eyes on any recording or tutorial video):
 
 | Tool | Route | Input | Output |
 |---|---|---|---|
-| `rasto_frames` | `POST /frames` | `video` (path) or `recording` (id/path from `rasto_recordings`), and `at` (seconds[]) or `step` (case + step) or `every` (seconds) , `width?` (default 960) | Paths of extracted JPEGs (under the user-data cache), each with its time |
+| `rasto_frames` | `POST /frames` | `video` (path) or `recording` (id/path from `rasto_recordings`), and `at` (seconds[]) or `step` (case + step) or `every` (seconds, with `from?`/`to?`), `width?` (default 960) | Paths of extracted JPEGs (under the user-data cache), each with its time. At most 60 per call, 200 at `width` ≤ 480; beyond that `truncated: true` and `next.from` to page on |
 
 New, testing evidence:
 

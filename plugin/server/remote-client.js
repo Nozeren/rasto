@@ -64,12 +64,13 @@ module.exports = {
   control: (action) => request('POST', '/control', { action }),
   note: (text) => request('POST', '/note', { text }),
   tutorialSchema: () => request('GET', '/tutorial/schema'),
-  tutorialCheck: ({ script, baseUrl }) => request('POST', '/tutorial/check', { script: absolute(script), baseUrl }),
+  tutorialCheck: ({ script, baseUrl, strict }) => request('POST', '/tutorial/check', { script: absolute(script), baseUrl, strict }),
+  tutorialCancel: (job) => request('POST', '/tutorial/cancel', { job }),
   tutorialRender: ({ script, baseUrl, stages, voice, output, displayHost }) =>
     request('POST', '/tutorial/render', { script: absolute(script), baseUrl, stages, voice, output: output && absolute(output), displayHost }),
   tutorialStatus: (job) => request('GET', `/tutorial/status${job ? `?job=${encodeURIComponent(job)}` : ''}`),
-  frames: ({ video, recording, at, every, step, width }) =>
-    request('POST', '/frames', { video: video && absolute(video), recording: recording && maybePath(recording), at, every, step, width }),
+  frames: ({ video, recording, at, every, from, to, step, width }) =>
+    request('POST', '/frames', { video: video && absolute(video), recording: recording && maybePath(recording), at, every, from, to, step, width }),
   recordings: ({ limit, filter } = {}) => {
     const query = new URLSearchParams();
     if (limit) query.set('limit', String(limit));

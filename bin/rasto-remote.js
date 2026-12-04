@@ -24,15 +24,16 @@ const USAGE = `Usage:
 
 Tutorials (a script.json rendered to a narrated video, inside Rasto):
   rasto-remote tutorial schema                       (the script.json format and an example)
-  rasto-remote tutorial check <script.json> [--base-url <url>]
+  rasto-remote tutorial check <script.json> [--base-url <url>] [--not-strict]
   rasto-remote tutorial render <script.json> [--base-url <url>] [--stages capture,voice,compose] [--voice <name>]
                                              [--output <file.mp4>] [--display-host <host>]
-  rasto-remote tutorial status [job]
+  rasto-remote tutorial status [job]                 (no job: the latest, and the recent jobs)
+  rasto-remote tutorial cancel [job]
 
 Evidence (recordings and tutorial videos):
   rasto-remote recordings [--limit 20] [--filter <text | case id | fail>]
   rasto-remote evidence [recording id or path] [--case <C101>]
-  rasto-remote frames (--video <file.mp4> | --recording <id or path>) (--at 12,30.5 | --every 10 | --case <C101> --step <n or id>) [--width 960]
+  rasto-remote frames (--video <file.mp4> | --recording <id or path>) (--at 12,30.5 | --every 10 [--from s] [--to s] | --case <C101> --step <n or id>) [--width 960]
 
 Agents:
   rasto-remote skill [tutorials|testing]             (prints a skill's SKILL.md)
@@ -66,6 +67,8 @@ function run(args) {
       recording: option(rest, 'recording'),
       at: at ? at.split(',').map(Number) : undefined,
       every: option(rest, 'every') ? Number(option(rest, 'every')) : undefined,
+      from: option(rest, 'from') ? Number(option(rest, 'from')) : undefined,
+      to: option(rest, 'to') ? Number(option(rest, 'to')) : undefined,
       step: step ? { case: option(rest, 'case'), step: /^\d+$/.test(step) ? Number(step) : step } : undefined,
       width: option(rest, 'width') ? Number(option(rest, 'width')) : undefined,
     });
@@ -77,7 +80,8 @@ function tutorial([sub, ...rest]) {
   if (sub === 'schema') return rasto.tutorialSchema();
   if (sub === 'status') return rasto.tutorialStatus(rest[0]);
   const script = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
-  if (sub === 'check' && script) return rasto.tutorialCheck({ script, baseUrl: option(rest, 'base-url') });
+  if (sub === 'cancel') return rasto.tutorialCancel(rest[0]);
+  if (sub === 'check' && script) return rasto.tutorialCheck({ script, baseUrl: option(rest, 'base-url'), strict: rest.includes('--not-strict') ? false : undefined });
   if (sub === 'render' && script) {
     const stages = option(rest, 'stages');
     return rasto.tutorialRender({

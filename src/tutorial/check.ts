@@ -2,7 +2,9 @@
  * Dry run of a tutorial script, before spending minutes on a render: the setup, then every step's actions in order in a
  * headless Chrome at the script's viewport, with a screenshot after each step. It reports per step whether the actions
  * worked, and whether the callout's target is exactly one visible element (before the step's actions or after them,
- * which is when the capture measures it). It stops at the first failing step: the steps after it depend on its result.
+ * which is when the capture measures it). Strict (the default): every element a click, fill, hover or select acts on
+ * must be exactly one visible element, else the step fails (the capture would use the first of several, maybe the
+ * wrong one); not strict, that is a warning. It stops at the first failing step: the steps after it depend on it.
  *
  * Like the capture, it changes the app's data (it signs in, creates things): render from a fresh instance afterwards.
  */
@@ -44,6 +46,7 @@ export interface CheckResult {
   script: string;
   baseUrl: string;
   folder: string;
+  strict: boolean;
   setup: { status: 'ok' | 'error'; error?: string; screenshot?: string };
   steps: StepCheck[];
   summary: string;
@@ -55,7 +58,7 @@ const firstLine = (error: unknown) => (error instanceof Error ? error.message : 
 export async function check(
   scriptFile: string,
   outDir: string,
-  options: { baseUrl?: string; log?: (line: string) => void; progress?: (fraction: number) => void } = {},
+  options: { baseUrl?: string; strict?: boolean; log?: (line: string) => void; progress?: (fraction: number) => void } = {},
 ): Promise<CheckResult> {
   const log = options.log ?? (() => undefined);
   const script: Script = await loadScript(scriptFile);
@@ -68,6 +71,7 @@ export async function check(
     script: path.resolve(scriptFile),
     baseUrl,
     folder: outDir,
+    strict: options.strict !== false,
     setup: { status: 'ok' },
     steps: [],
     summary: '',
@@ -112,7 +116,7 @@ export async function check(
           callout = await findCallout(page, step.callout.target, 'before', `${name}-callout`, outDir);
         }
         for (const action of step.do) {
-          await warnIfAmbiguous(page, action, warnings);
+          await checkTarget(page, action, warnings, result.strict);
           await perform(page, action, resolveUrl);
         }
         if (step.callout && callout && !callout.found) {
@@ -175,9 +179,19 @@ async function findCallout(page: Page, target: string, when: 'before' | 'after',
   return check;
 }
 
-async function warnIfAmbiguous(page: Page, action: Action, warnings: string[]): Promise<void> {
+/** The element an action works on: exactly one visible match (strict), else an error; a warning when not strict. */
+async function checkTarget(page: Page, action: Action, warnings: string[], strict: boolean): Promise<void> {
   const target = actionTarget(action);
   if (!target || 'waitFor' in action) return;
-  const matches = await page.locator(target).count().catch(() => 0);
-  if (matches > 1) warnings.push(`${target} matches ${matches} elements; the first one is used`);
+  const locator = page.locator(target);
+  // Wait for it like the action would, so a page still loading isn't counted as "no match".
+  await locator.first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
+  const visible = await locator.filter({ visible: true }).count().catch(() => 0);
+  if (visible === 1) return;
+  const all = await locator.count().catch(() => 0);
+  const problem = visible === 0
+    ? `${target} matches no visible element${all ? ` (${all} hidden)` : ''}`
+    : `${target} matches ${visible} visible elements; the capture would use the first: make the locator exact`;
+  if (strict || visible === 0) throw new Error(problem);
+  warnings.push(problem);
 }

@@ -22,7 +22,7 @@ import { HotkeyAction, loadSettings, OutputSettings, Preferences, remember, save
 import { credentialSource, loadCase, loadRun, parseCaseId, parseRunId, setCredentials, testConnection } from './testrail';
 import { postRecording, RumoConfig, testConnection as testRumoConnection } from './rumo';
 import { evidence, frames, listRecordings } from './evidence';
-import { checkScript, describeJob, findJob, Job, renderedLogs, renderScript, setupTutorialJobs } from './tutorialjobs';
+import { cancelJob, checkScript, describeJob, findJob, Job, recentJobs, renderedLogs, renderScript, setupTutorialJobs } from './tutorialjobs';
 import { EXAMPLE, FORMAT } from './tutorial/schema';
 import { appendChunk, beginCapture, discardUnsaved, endCapture, isCapturing, listUnsaved, writeSnapshot } from './unsaved';
 
@@ -655,7 +655,7 @@ async function scriptPath(value: unknown): Promise<string> {
 
 async function tutorialCheck(body: Record<string, unknown>): Promise<unknown> {
   try {
-    const job = await checkScript(await scriptPath(body.script), body.baseUrl ? String(body.baseUrl) : undefined);
+    const job = await checkScript(await scriptPath(body.script), body.baseUrl ? String(body.baseUrl) : undefined, body.strict === false ? false : undefined);
     if (job.state === 'error') return { ok: false, error: job.error, log: job.log.slice(-10) };
     return { ...(job.result as object), job: job.job };
   } catch (error) {
@@ -687,7 +687,15 @@ async function tutorialRender(body: Record<string, unknown>): Promise<unknown> {
 async function tutorialStatus(id?: string): Promise<unknown> {
   const job = findJob(id);
   if (!job) return { ok: false, error: id ? `No job ${id} (jobs are kept until Rasto quits)` : 'No tutorial job yet' };
-  return { ok: job.state !== 'error', ...describeJob(job) };
+  // Without a job: the latest one in full, and the recent ones in short.
+  return { ok: job.state !== 'error', ...describeJob(job), ...(id ? {} : { jobs: recentJobs() }) };
+}
+
+async function tutorialCancel(id?: string): Promise<unknown> {
+  const job = cancelJob(id);
+  if (!job) return { ok: false, error: id ? `No job ${id}` : 'No job is running or queued' };
+  if (job.state === 'done') return { ok: false, error: `Job ${job.job} has already finished` };
+  return { ok: true, job: job.job, state: job.state, note: 'Stages that finished before the cancel stay cached.' };
 }
 
 async function remoteFrames(body: Record<string, unknown>): Promise<unknown> {
@@ -699,6 +707,8 @@ async function remoteFrames(body: Record<string, unknown>): Promise<unknown> {
       recording: body.recording ? String(body.recording) : undefined,
       at,
       every: body.every !== undefined ? Number(body.every) : undefined,
+      from: body.from !== undefined ? Number(body.from) : undefined,
+      to: body.to !== undefined ? Number(body.to) : undefined,
       step,
       width: body.width !== undefined ? Number(body.width) : undefined,
     });
@@ -775,6 +785,7 @@ function applyRemoteControl(): Promise<void> {
         tutorialCheck,
         tutorialRender,
         tutorialStatus,
+        tutorialCancel,
         frames: remoteFrames,
         recordings: remoteRecordings,
         evidence: remoteEvidence,

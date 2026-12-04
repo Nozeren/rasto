@@ -87,7 +87,7 @@ const TOOLS = [
     description:
       'Dry run of a tutorial script.json in a headless Chrome: the setup, then every step in order. Answers when done ' +
       '(about 1-2 min for 30 steps) with, per step, ok / error / skipped (it stops at the first error), the page path ' +
-      'and a screenshot after it, warnings for ambiguous locators, and whether the callout target was exactly one ' +
+      'and a screenshot after it, and whether each element a step uses and its callout target was exactly one ' +
       'visible element (with a screenshot outlining it). It changes the app data like a real run: restart the app ' +
       'fresh before rendering.',
     inputSchema: {
@@ -95,6 +95,7 @@ const TOOLS = [
       properties: {
         script: { type: 'string', description: 'Absolute path of the script.json' },
         baseUrl: { type: 'string', description: 'Run against this URL instead of the script\'s app.baseUrl (optional)' },
+        strict: { type: 'boolean', description: 'Default true: an element a click, fill, hover or select uses must be exactly one visible element, else the step fails. false: only warn.' },
       },
       required: ['script'],
     },
@@ -125,16 +126,23 @@ const TOOLS = [
     description:
       'State of a tutorial job (default: the latest): state (queued, running, done, error), stage, progress 0-1 and the ' +
       'log tail. When a render is done: video, srt, chaptersMd and plan (length, chapters, each step\'s start/end ' +
-      'and narration span in seconds, voice pauses over 1.2 s). Use the step times with rasto_frames to review it.',
+      'and narration span in seconds, voice pauses over 1.2 s). Use the step times with rasto_frames to review it. ' +
+      'Without job: the latest job, plus `jobs` listing the recent ones.',
     inputSchema: { type: 'object', properties: { job: { type: 'string', description: 'Job id from rasto_tutorial_render or rasto_tutorial_check (optional)' } } },
+  },
+  {
+    name: 'rasto_tutorial_cancel',
+    description: 'Stops a tutorial job (default: the running one, else the next queued). Stages that finished stay cached.',
+    inputSchema: { type: 'object', properties: { job: { type: 'string' } } },
   },
   {
     name: 'rasto_frames',
     description:
       'Extracts still frames (JPEG) from a video so you can look at them: a tutorial render or a recording. Give ' +
       'video (path) or recording (id from rasto_recordings, or its path), and at (seconds), every (seconds; at most ' +
-      '60 frames) or step ({ case, step }: the start and end of that step; step is its number as rasto_evidence lists ' +
-      'it, or a tutorial step id). Answers the file paths with their times; read the images to see them.',
+      '60 frames per call, 200 at width <= 480; page with from/to, the answer gives next.from) or step ({ case, step }: ' +
+      'the start and end of that step; step is its number as rasto_evidence lists it, or a tutorial step id). Answers ' +
+      'the file paths with their times; read the images to see them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -142,6 +150,8 @@ const TOOLS = [
         recording: { type: 'string', description: 'A recording id from rasto_recordings, or the path of its .mp4/.json (default: the latest)' },
         at: { type: 'array', items: { type: 'number' }, description: 'Times in seconds' },
         every: { type: 'number', description: 'One frame every N seconds' },
+        from: { type: 'number', description: 'With every: start here (seconds)' },
+        to: { type: 'number', description: 'With every: stop here (seconds)' },
         step: {
           type: 'object',
           properties: { case: { type: 'string', description: 'Case id (e.g. C101, or C101.guest for an Examples row)' }, step: { type: ['number', 'string'] } },
@@ -187,6 +197,7 @@ const CALLS = {
   rasto_tutorial_check: (args) => rasto.tutorialCheck(args),
   rasto_tutorial_render: (args) => rasto.tutorialRender(args),
   rasto_tutorial_status: (args) => rasto.tutorialStatus(args.job),
+  rasto_tutorial_cancel: (args) => rasto.tutorialCancel(args.job),
   rasto_frames: (args) => rasto.frames(args),
   rasto_recordings: (args) => rasto.recordings(args),
   rasto_evidence: (args) => rasto.evidence(args),

@@ -118,13 +118,18 @@ export async function evidence(root: string, extra: string[], recording?: string
   };
 }
 
+/** Frames per call: 60, or 200 at a width of 480 or less (a privacy sweep of a whole video at a glance). */
 const MAX_FRAMES = 60;
+const MAX_SMALL_FRAMES = 200;
 
 export interface FramesRequest {
   video?: string;
   recording?: string;
   at?: number[];
   every?: number;
+  /** With every: only from / to these seconds (to page through a long video). */
+  from?: number;
+  to?: number;
   /** A case (id, or id.row) and a step: its number (1-based, as rasto_evidence lists them) or, for a tutorial, its id. */
   step?: { case?: string; step: number | string };
   width?: number;
@@ -153,13 +158,17 @@ export async function frames(cache: string, root: string, extra: string[], reque
   const stat = await fs.stat(video).catch(() => null);
   if (!stat) throw new Error(`No video at ${video}`);
   const width = Math.max(160, Math.min(3840, Math.round(request.width ?? 960)));
+  const cap = width <= 480 ? MAX_SMALL_FRAMES : MAX_FRAMES;
+  let truncated = false;
 
   let times: { at: number; label?: string }[] = [];
   if (request.at?.length) times = request.at.map((at) => ({ at: Number(at) }));
   else if (request.every) {
     const length = await videoLength(video);
-    const every = Math.max(0.5, Number(request.every), length / MAX_FRAMES);
-    for (let at = 0; at < length; at += every) times.push({ at: Math.round(at * 10) / 10 });
+    const from = Math.max(0, request.from ?? 0);
+    const to = Math.min(length, request.to ?? length);
+    const every = Math.max(0.5, Number(request.every));
+    for (let at = from; at < to; at += every) times.push({ at: Math.round(at * 10) / 10 });
   } else if (request.step) {
     if (!entry) throw new Error('step needs a recording (or a video with its step log next to it)');
     const list = cases(entry, request.step.case);
@@ -178,7 +187,13 @@ export async function frames(cache: string, root: string, extra: string[], reque
       if (!request.step.case) break;
     }
   } else throw new Error('Give at (seconds), every (seconds) or step ({ case, step })');
-  times = times.filter((t) => Number.isFinite(t.at) && t.at >= 0).slice(0, MAX_FRAMES);
+  times = times.filter((t) => Number.isFinite(t.at) && t.at >= 0);
+  let next: number | undefined;
+  if (times.length > cap) {
+    truncated = true;
+    next = times[cap].at;
+    times = times.slice(0, cap);
+  }
 
   const folder = path.join(cache, createHash('sha256').update(`${video}:${stat.mtimeMs}`).digest('hex').slice(0, 16));
   await fs.mkdir(folder, { recursive: true });
@@ -191,5 +206,5 @@ export async function frames(cache: string, root: string, extra: string[], reque
     }
     out.push({ at: time.at, file, ...(time.label ? { label: time.label } : {}) });
   }
-  return { video, frames: out };
+  return { video, frames: out, ...(truncated ? { truncated: true, next: { from: next }, note: `Capped at ${cap} frames: call again with from ${next}${width > 480 ? ', or a width of 480 or less for up to 200' : ''}` } : {}) };
 }
