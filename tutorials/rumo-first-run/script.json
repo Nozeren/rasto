@@ -338,7 +338,7 @@
         },
         {
           "id": "p3s8",
-          "say": "The same scenario, this time paying with PayPal. The first four steps go fine.",
+          "say": "The same scenario, this time paying with PayPal. Let's say that when you try it, the first four steps go fine.",
           "do": [
             {
               "click": "role=button[name=\"Passed step 1\"]"
