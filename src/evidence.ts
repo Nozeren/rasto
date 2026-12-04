@@ -190,10 +190,11 @@ function videoLength(video: string): Promise<number> {
 
 /** Extracts JPEGs at the asked times into `<cache>/<video hash>/`; returns them with their times (seconds). */
 export async function frames(cache: string, root: string, extra: string[], request: FramesRequest): Promise<Record<string, unknown>> {
+  if (request.video && request.recording) throw new Error('give either video or recording, not both');
   let video = request.video ? path.resolve(request.video) : '';
   let entry: HistoryEntry | null = null;
-  if (request.recording || !video) {
-    if (!request.video) entry = await findRecording(root, extra, request.recording);
+  if (!video) {
+    entry = await findRecording(root, extra, request.recording);
     if (entry) video = entry.video;
   } else {
     // A video path must be a recording's or a rendered tutorial's: the one next to its step log.
