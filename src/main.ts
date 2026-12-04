@@ -270,6 +270,8 @@ function progress(fraction: number, stage: string): void {
  * .har, the step log, the clips and (for a guide) the chapters .md. On failure the capture is kept for a later try.
  */
 async function saveRecording(webm: string, meta: RecordingMeta, output: OutputSettings, requests: RawRequest[] | null): Promise<unknown> {
+  // Until this one is saved there is nothing to post: never the recording before it.
+  lastSaved = null;
   try {
     const folder = outputFolder(output);
     await fs.mkdir(folder, { recursive: true });

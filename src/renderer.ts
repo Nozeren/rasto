@@ -86,8 +86,9 @@ let rowIndex = 0;
 let runTests: RunTest[] = [];
 /** The TestRail run last loaded (R100): step ③ offers to post the results to it. */
 let loadedRunId: number | null = null;
-/** How posting the last recording to TestRail went, for the Done screen and the remote status. */
+/** How sending the last recording to Rumo went, for the Done screen. */
 let rumoOutcome: { state: 'posting' } | { state: 'error'; error: string } | ({ state: 'done' } & Extract<RumoPostResult, { ok: true }>) | null = null;
+/** How posting the last recording to TestRail went, for the Done screen and the remote status. */
 let testrailOutcome: { state: 'posting' | 'done' | 'error'; run: string; cases?: TestRailCaseOutcome[]; error?: string } | null = null;
 let queue: ActiveCase[] = [];
 
@@ -160,6 +161,8 @@ let browserNetwork: string | undefined;
 /** Wall-clock marks (start, pauses, resumes) so main can place the .har's requests in the video. */
 let timeline: TimelineMark[] = [];
 let lastSavedPath = '';
+/** The last save worked (lastSavedPath is then the video, not a raw capture), so it can be sent to Rumo. */
+let lastSaveOk = false;
 /** True while the finished recording is being compressed and saved. */
 let compressing = false;
 /** Why the recording stopped by itself, for the Done screen; empty when the user stopped it. */
@@ -1686,13 +1689,13 @@ async function finishRecording(): Promise<void> {
   testrailOutcome = null;
   renderTestRail();
   rumoOutcome = null;
+  lastSaveOk = false;
   void renderRumo();
   $<HTMLButtonElement>('record-again').hidden = false;
   await chunkWrites;
   const result = await window.recorder.saveRecording(meta);
   setCompressing(false);
   await showSaveResult(result, meta);
-  await renderRumo();
   await postIfAsked(result);
 }
 
@@ -1741,6 +1744,8 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
       $<HTMLButtonElement>('retry-save').hidden = false;
     }
   }
+  lastSaveOk = result.ok;
+  await renderRumo();
 }
 
 /** Saves again a capture whose save failed (the disk was full, say). */
@@ -1809,7 +1814,7 @@ async function renderRumo(): Promise<void> {
   const box = $<HTMLDivElement>('done-rumo');
   box.innerHTML = '';
   const info = await window.recorder.getRumo();
-  const ready = !!(info.url && info.project && info.hasToken) && !!lastSavedPath && !loggedCases.some((c) => c.guide);
+  const ready = !!(info.url && info.project && info.hasToken) && lastSaveOk && !loggedCases.some((c) => c.guide);
   box.hidden = !ready && !rumoOutcome;
   if (box.hidden) return;
 
@@ -1874,6 +1879,7 @@ async function recoverUnsaved(u: UnsavedRecording): Promise<void> {
   testrailOutcome = null;
   renderTestRail();
   rumoOutcome = null;
+  lastSaveOk = false;
   void renderRumo();
   stoppedEarly = '';
   setDoneNotice('');
