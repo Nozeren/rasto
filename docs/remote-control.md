@@ -57,7 +57,7 @@ rasto-remote frames --recording <id> --case C101 --step 3  # JPEG frames of a mo
 ```
 
 Tutorials (`rasto-remote tutorial schema | check | render | status | cancel`) are in
-[Guides and tutorials](tutorials.md#from-an-agent-or-the-command-line), and `skill` / `integration` in
+[AI video tutorials](tutorials.md#from-an-agent-or-the-command-line), and `skill` / `integration` in
 [Claude](claude.md).
 
 ## HTTP API

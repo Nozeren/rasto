@@ -11,6 +11,7 @@ Rasto is an Electron app written in TypeScript: `src/main.ts` (the main process)
 - [README images](#readme-images)
 - [thumbdeck](#thumbdeck)
 - [CI and releases](#ci-and-releases)
+- [Design notes](#design-notes)
 
 ## Run from source
 
@@ -95,3 +96,8 @@ git push --follow-tags
 
 `.github/workflows/release.yml` then builds the macOS `.dmg`, the Windows installer and the Linux AppImage on their
 own runners and publishes them as a GitHub Release with generated notes.
+
+## Design notes
+
+[`docs/design/`](design) holds the design records behind the agent integration and the AI video tutorials: why
+they work the way they do. They are history, not a reference; the user-facing pages are in [`docs/`](.).

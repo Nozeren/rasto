@@ -17,7 +17,11 @@ Before you start, you need:
 
 - a TestRail **API key**: in TestRail, your name (top right) → **My Settings** → **API Keys** → **Add Key**. If that tab
   is missing, an administrator must turn on the API (Administration → Site Settings → API → **Enable API**);
-- a **run** in TestRail with the cases in it, and a role that may **add results** to it (testers usually can).
+- a **run** in TestRail with the cases in it, and a role that may **add results** to it (testers usually can). Its id
+  is the `R` number TestRail shows next to the run's name (`R100`); it is also the number at the end of the run's
+  address (`…/index.php?/runs/view/100`);
+- cases with their steps written in TestRail: Gherkin lines (Given / When / Then) in the Steps field, or one step per
+  row in the **Test Case (Steps)** template. A case with neither loads without steps.
 
 Then:
 

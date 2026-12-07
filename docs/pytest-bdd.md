@@ -36,6 +36,9 @@ To avoid retyping, put the options in `pytest.ini` and turn recording on with `-
 addopts = -p pytest_rasto --rasto-subject checkout --rasto-config staging_chrome
 ```
 
+`PYTHONPATH` must still name the plugin's folder (or the file must be in your project) for `-p pytest_rasto` to find
+it.
+
 | Option | Does |
 |---|---|
 | `--rasto` | Record every scenario that opens a browser page. Off, the plugin does nothing. |
