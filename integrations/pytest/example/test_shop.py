@@ -1,13 +1,14 @@
 """
 Steps for the example features. "Pay with a gift card" has no step on purpose (Rasto closes it as blocked), and "Pay with
-PayPal" fails because the shop shows an error (closed as fail). "Prices" never opens a browser, so it isn't recorded.
+PayPal" fails because the shop shows an error (closed as fail). "Prices" never opens a browser, so it is an API
+recording with no calls.
 """
 from pathlib import Path
 
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-scenarios("features")
+scenarios("features/checkout.feature", "features/prices.feature")
 
 SHOP = (Path(__file__).parent / "shop.html").as_uri()
 
