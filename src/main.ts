@@ -18,6 +18,7 @@ import { parseGuide } from './guide';
 import { baseName, guideToken, isGuideRun, listHistory, NetworkSummary, nextSeq, outputFolder, readHarRequests, RecordingMeta, writeChapters, writeStepLog } from './output';
 import { remoteInfoPath, removeStaleRemoteInfo, startRemote, stopRemote } from './remote';
 import { ffmpegPath } from './compress';
+import { dialogText, suspiciousWindowText } from './dialogtext';
 import { postRun, SavedRecording } from './report';
 import { startScreencast, stopScreencast, tabThumbnail } from './screencast';
 import { HotkeyAction, loadSettings, OutputSettings, Preferences, remember, saveSettings, Settings } from './settings';
@@ -946,6 +947,8 @@ const MAX_STEPS_TEXT = 256 * 1024;
  * /exchange are the evidence).
  */
 async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
+  // Only set here, after the person allowed recording that one source with no HUD.
+  delete body.sourceId;
   const given = (value: unknown) => value !== undefined && value !== null && value !== '';
   if (given(body.api) && typeof body.api !== 'boolean') return { ok: false, error: 'api must be true or false' };
   if (given(body.hud) && typeof body.hud !== 'boolean') return { ok: false, error: 'hud must be true or false' };
@@ -958,9 +961,20 @@ async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
   // No HUD on a window or screen capture records whatever is on screen without telling the person there; a tab or an
   // API recording has no HUD anyway.
   if (body.hud === false && !api && !body.tab) {
-    const what = `record the window or screen "${String(body.window ?? '')}" with no HUD (nobody on screen is told)`;
+    // The dialog names the source Rasto will record, by its own title, never the caller's text (which could say
+    // anything), and the Allow applies to that one source: its id goes to the page instead of the text to match.
+    if (suspiciousWindowText(String(body.window ?? ''))) return { ok: false, error: 'window must be plain text from a title (no control characters, at most 200 characters)' };
+    const wanted = String(body.window ?? '').toLowerCase();
+    const sources = (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }))
+      .filter((s) => wanted && s.name.toLowerCase().includes(wanted));
+    if (sources.length !== 1) {
+      return { ok: false, error: sources.length ? `${sources.length} windows or screens match: give a part of the title that matches one (rasto windows)` : 'No window or screen title contains that text (rasto windows)', windows: sources.map((s) => dialogText(s.name)) };
+    }
+    const source = sources[0];
+    const what = `record the ${source.id.startsWith('screen') ? 'screen' : 'window'} "${dialogText(source.name)}" with no HUD (nobody on screen is told)`;
     const answer = await askPerson(what, VIA_REMOTE);
     if (!answer.ok) return { ok: false, lowersPrivacy: what, error: answer.error };
+    body = { ...body, sourceId: source.id };
   }
   if (given(body.testrail)) return remoteRecordTestRail(body, api);
   if (steps.length > MAX_STEPS_TEXT) return { ok: false, error: 'steps is longer than 256 KB' };
@@ -972,7 +986,7 @@ async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
     const feature = parseSteps(steps || (await fs.readFile(featurePath, 'utf-8')));
     if (api && feature.kind === 'guide') return { ok: false, error: 'a guide is a how-to video, not an API test: give Gherkin steps for an API recording' };
     const target = api ? { api: true } : body.tab ? { tab: String(body.tab) } : { window: String(body.window) };
-    return await askRenderer('record', { feature, source: steps ? 'Steps' : path.basename(featurePath), ...target, subject: body.subject, config: body.config, run: body.run, hud: body.hud });
+    return await askRenderer('record', { feature, source: steps ? 'Steps' : path.basename(featurePath), ...target, sourceId: body.sourceId, subject: body.subject, config: body.config, run: body.run, hud: body.hud });
   } catch (error) {
     return failure(error);
   }
@@ -1014,7 +1028,7 @@ async function remoteRecordTestRail(body: Record<string, unknown>, api: boolean)
     const features: Feature[] = [];
     for (const id of ids) features.push(await loadCase(id));
     if (api && features.some((f) => f.kind === 'guide')) return { ok: false, error: 'a guide is not an API test' };
-    return await askRenderer('record', { feature: features[0], features, source: value, ...target, subject: body.subject, config: body.config, run, hud: body.hud });
+    return await askRenderer('record', { feature: features[0], features, source: value, ...target, sourceId: body.sourceId, subject: body.subject, config: body.config, run, hud: body.hud });
   } catch (error) {
     return failure(error);
   }
@@ -1227,7 +1241,8 @@ async function remoteConfig(body: Record<string, unknown>): Promise<unknown> {
     const lowers = configKeys.lowersPrivacy(settings, key, value);
     if (lowers) {
       // The dialog names this exact change, and only this change is applied; an Allow is never kept for later.
-      const answer = await askPerson(`set ${key} to ${String(value)}: ${lowers}`, VIA_REMOTE);
+      // Key and value are the allow-list's own (parseValue refuses anything else); the sentence is its description.
+      const answer = await askPerson(`set ${dialogText(key)} to ${dialogText(String(value))}: ${lowers}`, VIA_REMOTE);
       if (!answer.ok) return { ok: false, lowersPrivacy: lowers, error: answer.error };
     }
     let cleared: string[] = [];

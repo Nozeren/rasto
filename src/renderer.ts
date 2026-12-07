@@ -2655,7 +2655,10 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
   } else {
     await loadSources();
     const wanted = String(args.window).toLowerCase();
-    source = allSources.find((s) => s.kind !== 'tab' && s.name.toLowerCase().includes(wanted));
+    // sourceId: the one source the person allowed in Rasto's dialog (no HUD); nothing else may be recorded instead.
+    source = typeof args.sourceId === 'string'
+      ? allSources.find((s) => s.id === args.sourceId)
+      : allSources.find((s) => s.kind !== 'tab' && s.name.toLowerCase().includes(wanted));
     if (!source) {
       return { ok: false, error: `No window or screen title contains "${args.window}"`, windows: allSources.filter((s) => s.kind !== 'tab').map((s) => s.name) };
     }
