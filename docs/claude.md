@@ -22,18 +22,21 @@ to use those tools well.
   video on a sub-agent that learns the task from it alone. Needs Chrome and Piper: see
   [What you need](tutorials.md#what-you-need).
 
-Both need Rasto open with **⚙ Settings → Recording → Remote control** on.
+Both need the Rasto app ([Install](../README.md#install)) open with **⚙ Settings → Recording → Remote control** on,
+and [Node.js](https://nodejs.org) on the computer: the MCP server is a Node program, whichever way you install it.
 
 ## Install in Claude Code
 
-Install the plugin: it holds the MCP server and both skills, and needs no copy of this repository. In Claude Code:
+Install the plugin: it holds the MCP server and both skills, and needs no copy of this repository. From a terminal:
 
-```
-/plugin install rasto --marketplace Nozeren/rasto
+```bash
+claude plugin marketplace add Nozeren/rasto     # this repository is the plugin's marketplace
+claude plugin install rasto@rasto
 ```
 
-or from a terminal, `claude plugin install rasto --marketplace Nozeren/rasto`. It needs Claude Code 2.1.275 or later:
-`claude --version` shows yours, and `claude update` updates it. `/plugin` lists what is installed.
+or the same inside a Claude Code session: `/plugin marketplace add Nozeren/rasto`, then `/plugin install rasto@rasto`.
+`claude plugin list` (or `/plugin`) shows it, and `claude plugin update rasto@rasto` updates it.
+If a command is missing, update Claude Code: `claude --version` shows yours, `claude update` updates it.
 
 **From a checkout instead**, e.g. to try changes to the skills:
 

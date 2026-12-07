@@ -11,10 +11,13 @@ node bin/integration.js integration sync-plugin           # copy
 node bin/integration.js integration sync-plugin --check   # exit 1 when out of date (for CI)
 ```
 
-Install (Claude Code 2.1.275 or later):
+Install:
 
+```bash
+claude plugin marketplace add Nozeren/rasto
+claude plugin install rasto@rasto
 ```
-/plugin install rasto --marketplace Nozeren/rasto
-```
+
+(in a Claude Code session: `/plugin marketplace add Nozeren/rasto`, then `/plugin install rasto@rasto`).
 
 More in [docs/claude.md](https://github.com/Nozeren/rasto/blob/main/docs/claude.md).
