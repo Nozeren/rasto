@@ -471,3 +471,16 @@ def test_a_recording_that_ended_by_itself_says_which_view_rasto_is_in(pytester, 
         """, "-s")
     result.assert_outcomes(failed=1)
     assert "could not close the case as fail: Not recording (Rasto's view: save)" in result.stderr.str()
+
+
+def test_a_port_that_cannot_prove_it_is_rasto_never_gets_the_token_or_the_calls(pytester, fake_rasto):
+    # remote.json left by a Rasto that crashed; another program now listens on its port.
+    fake_rasto.proves = False
+    result = run(
+        pytester,
+        "Feature: F\n  Scenario: S\n    Given a call\n",
+        "@given('a call')\ndef _():\n    pass\n",
+    )
+    assert "Rasto isn't running" in result.stderr.str() + result.stdout.str()
+    assert [path for path, _ in fake_rasto.paths_seen if not path.startswith("/hello?nonce=")] == []
+    assert all(auth is None for _, auth in fake_rasto.paths_seen)

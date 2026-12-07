@@ -2,7 +2,10 @@
 A fake Rasto for the plugin's tests: its remote-control API on a random port, keeping every call the plugin makes, and
 a user-data folder with the remote.json that points the plugin at it. Nothing else is needed (no Electron, no browser).
 """
+import hashlib
+import hmac
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +29,8 @@ class FakeRasto:
         self.recordings: list[dict] = []  # each: the /record body, "steps" visited, "exchanges", "result"
         self.refuse_exchanges = False
         self.lose_recordings = False  # a recording ends by itself right after it starts (like the no-picture abort)
+        self.proves = True  # False: an impostor on remote.json's port, which can't answer /hello with the token
+        self.paths_seen: list[tuple[str, str | None]] = []  # every request: path and Authorization header
 
     # What the tests look at.
     def exchanges(self, index: int | None = None) -> list[dict]:
@@ -78,7 +83,12 @@ def fake_rasto(tmp_path, monkeypatch):
             pass
 
         def _serve(self, method: str) -> None:
-            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            rasto.paths_seen.append((self.path, self.headers.get("Authorization")))
+            if method == "GET" and self.path.startswith("/hello?nonce="):
+                nonce = self.path.split("=", 1)[1]
+                secret = TOKEN if rasto.proves else "someone-else"
+                status, answer = 200, {"ok": True, "proof": hmac.new(secret.encode(), nonce.encode(), hashlib.sha256).hexdigest()}
+            elif self.headers.get("Authorization") != f"Bearer {TOKEN}":
                 status, answer = 401, {"ok": False, "error": "bad token"}
             else:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -99,7 +109,7 @@ def fake_rasto(tmp_path, monkeypatch):
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    (user_data / "remote.json").write_text(json.dumps({"port": server.server_port, "token": TOKEN}))
+    (user_data / "remote.json").write_text(json.dumps({"port": server.server_port, "token": TOKEN, "pid": os.getpid()}))
     monkeypatch.setenv("RASTO_USER_DATA", str(user_data))
     monkeypatch.setenv("PYTHONPATH", str(PLUGIN_FOLDER))
     yield rasto

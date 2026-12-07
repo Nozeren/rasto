@@ -20,9 +20,12 @@ the project has them, and only while an API recording runs.
 from __future__ import annotations
 
 import contextvars
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -61,6 +64,21 @@ def _user_data() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")) / "Rasto"
 
 
+def _alive(pid: object) -> bool:
+    """Whether a process with this pid exists (another user's counts). A bad pid is not alive."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        return True  # os.kill(pid, 0) would end it on Windows; the /hello proof decides there
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 class _Rasto:
     def __init__(self) -> None:
         folder = _user_data()
@@ -73,12 +91,30 @@ class _Rasto:
             ) from None
         self.url = f"http://127.0.0.1:{remote['port']}"
         self.token = remote["token"]
+        # remote.json may be left by a Rasto that crashed, its port now someone else's: nothing (the token, the
+        # requests of the API under test) is sent until the port proves it holds the token.
+        if not _alive(remote.get("pid")) or not self._proves_token():
+            raise pytest.UsageError(
+                f"--rasto: Rasto isn't running (remote.json in {folder} is left from an earlier run). "
+                "Run `rasto start`, or open Rasto and turn on ⚙ Settings → Remote control."
+            )
         try:
             preferences = json.loads((folder / "settings.json").read_text(encoding="utf-8")).get("preferences", {})
         except (FileNotFoundError, json.JSONDecodeError):
             preferences = {}
         self.port = int(preferences.get("browserPort", 9222))
         self.include_background = bool(preferences.get("includeBackground", True))
+
+    def _proves_token(self) -> bool:
+        """GET /hello?nonce=: Rasto answers HMAC-SHA256(token, nonce); the token itself is never sent here."""
+        nonce = secrets.token_hex(32)
+        try:
+            with urllib.request.urlopen(f"{self.url}/hello?nonce={nonce}", timeout=5) as response:
+                proof = json.loads(response.read()).get("proof", "")
+        except (OSError, ValueError):
+            return False
+        expected = hmac.new(self.token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+        return isinstance(proof, str) and hmac.compare_digest(proof, expected)
 
     def _call(self, method: str, path: str, body: dict | None = None) -> dict:
         request = urllib.request.Request(
