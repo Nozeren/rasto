@@ -67,3 +67,21 @@ pass/fail and a reason, then `rasto_evidence` for the summary or a bug report dr
 - pytest builder: `integrations/pytest/` (plugin, an API example with a tiny local test server using only the
   standard library, tests), `docs/pytest-bdd.md`. Codes against the table above; runs against the app builder's work
   once `/exchange` and `api: true` exist (poll `git log`), and asks me for contract changes.
+
+## Decided while building
+
+- `rasto_request` answers `ok: true` whenever a response arrived (any status), with `failed: true` for 4xx/5xx and
+  `logged { index, case, step }`; `ok: false` with `error` means no response (refused, DNS, timeout), and the call is
+  still logged. Also `statusText`, `truncated`, `bodySize`, `bodyEncoding: "base64"` for a binary body. Redirects are
+  returned, not followed (like curl). A URL with `user:password@` is refused (use an Authorization header).
+- `/exchange` takes any HTTP token method (PROPFIND…); `rasto_request` only GET, POST, PUT, PATCH, DELETE, HEAD,
+  OPTIONS. Headers may be an object or a list of pairs (repeated Set-Cookie kept). Bodies are redacted, then cut at
+  1 MB; error text is redacted, then cut at 1 KB.
+- Secrets: the `.har` rules, extended for both producers: any header whose name looks secret, URL userinfo, `key`,
+  `sig`, `access_key` and the like, an OAuth `code` in query strings and form bodies; broken JSON masked by a linear
+  scanner. The "Keep secrets" setting applies as for a browser `.har`. `npm run check:redaction` checks them.
+- The step log's per-step `exchanges` are `{ index, at, method, url, status, ms, failed?, error? }`; the `.har` entries
+  carry `_index`, `_case`, `_step` and `_videoTime` (time since the start). `rasto_status` has `api` and, while one
+  runs, `calls { step, total }`. `pause` is refused in an API recording.
+- Rumo: the step log, `.har` and report are sent, but Rumo attaches only files the step log names (clips, `video`), so
+  an API run's results arrive without attachments until Rumo learns to attach them.
