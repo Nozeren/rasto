@@ -131,7 +131,7 @@ const TOOLS = [
     description:
       'Rasto state (it does not start Rasto: { running: false } when it isn\'t running; any other tool starts it): view, kind (guide or cases), recording / paused / compressing, card (the guide card on screen, ' +
       'or null), current case and step, results, the saved file (plus its chapters .md for a guide), and testrail: how ' +
-      'posting to the run went (state posting / done / error, per case). Wait for testrail.state to leave "posting". ' +
+      'posting to the run went (state posting / done / error, per case; off when a run was set but nothing was posted: a guide, or posting turned off). Wait for testrail.state to leave "posting". ' +
       'lastSave is what the Done screen shows (ok, path, report; or error, and how to retry), error the last error ' +
       'message: nobody may be looking at the window.',
     inputSchema: { type: 'object', properties: {} },
