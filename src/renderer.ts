@@ -2342,7 +2342,7 @@ function renderSaved(result: Extract<SaveResult, { ok: true }>, meta: RecordingM
   $<HTMLElement>('done-file-label').textContent = 'File';
   $<HTMLElement>('done-file').textContent = result.path.split(/[\\/]/).pop() ?? result.path;
   const size = result.api ? '' : formatBytes(result.bytes);
-  $<HTMLSpanElement>('done-file-meta').textContent = [size, meta ? formatDuration(meta.durationMs) : ''].filter(Boolean).join(', ');
+  $<HTMLSpanElement>('done-file-meta').textContent = [size, meta ? formatAt(meta.durationMs / 1000) : ''].filter(Boolean).join(', ');
   $<HTMLElement>('done-row-folder').hidden = false;
   $<HTMLElement>('done-folder').textContent = folder;
 
