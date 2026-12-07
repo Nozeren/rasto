@@ -72,6 +72,9 @@ RASTO_USER_DATA (another user-data folder).`;
 
 const ACTIONS = ['next', 'previous', 'pause', 'pass', 'fail', 'blocked', 'done'];
 
+/** Lowering privacy is allowed in a dialog Rasto shows (not here): say where to look while the request waits. */
+const confirmHint = (what) => process.stderr.write(`Confirm in the Rasto dialog: ${what} (Cancel or no answer in 60 s: not done)…\n`);
+
 function option(args, name) {
   const index = args.indexOf(`--${name}`);
   return index === -1 ? undefined : args[index + 1];
@@ -79,7 +82,11 @@ function option(args, name) {
 
 function run(args) {
   const [command, ...rest] = args;
-  if (command === 'start') return launcher.start({ show: rest.includes('--show'), noHud: rest.includes('--no-hud') });
+  if (command === 'start') {
+    const noHud = rest.includes('--no-hud');
+    if (noHud) confirmHint('no HUD for this session');
+    return launcher.start({ show: rest.includes('--show'), noHud });
+  }
   if (command === 'stop' && !legacy) return stop(rest.includes('--force'));
   if (command === 'show') return rasto.show();
   if (command === 'status') return rasto.status();
@@ -102,6 +109,9 @@ function run(args) {
   const feature = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
   const api = rest.includes('--api');
   if (command === 'record' && (feature || option(rest, 'steps') || option(rest, 'testrail')) && (api || option(rest, 'window') || option(rest, 'tab'))) {
+    // No HUD on a window or screen: what is on screen is recorded without telling anyone there. A tab or an API
+    // recording has no HUD anyway.
+    if (rest.includes('--no-hud') && !api && !option(rest, 'tab')) confirmHint(`record "${option(rest, 'window')}" with no HUD`);
     return rasto.record({
       feature,
       steps: option(rest, 'steps'),
@@ -204,7 +214,10 @@ async function config(args) {
   }
 
   const now = await launcher.running();
-  if (now || (sub === 'set' && configKeys.isSecret(key))) {
+  // Lowering privacy needs the dialog of a running Rasto: never written to settings.json from here.
+  const lowering = sub === 'set' && configKeys.LOWERS[key] && configKeys.LOWERS[key].when === value;
+  if (now || (sub === 'set' && (configKeys.isSecret(key) || lowering))) {
+    if (lowering) confirmHint(`${key} ${value}: ${configKeys.LOWERS[key].what}`);
     const body = sub === 'set' ? { key, value } : key ? { key } : {};
     return { ...(await rasto.config(body)), ...(now ? {} : { started: true }) };
   }

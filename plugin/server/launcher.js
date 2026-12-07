@@ -94,6 +94,9 @@ function call(connection, method, route, body, timeoutMs = 0) {
         method,
         path: route,
         headers: { Authorization: `Bearer ${connection.token}`, 'Content-Type': 'application/json' },
+        // Not the global agent: its idle-socket timeout would end a request that waits on purpose (a render check, the
+        // person answering a dialog).
+        agent: false,
         ...(timeoutMs ? { timeout: timeoutMs } : {}),
       },
       (res) => {
@@ -108,7 +111,7 @@ function call(connection, method, route, body, timeoutMs = 0) {
         });
       },
     );
-    req.on('timeout', () => req.destroy(new Error('timed out')));
+    if (timeoutMs) req.on('timeout', () => req.destroy(new Error('timed out')));
     req.on('error', (error) => reject(Object.assign(new Error('Rasto is not reachable: did it quit?'), { cause: error })));
     req.end(payload);
   });
@@ -288,7 +291,10 @@ async function start({ show = false, noHud = false, timeoutMs = START_TIMEOUT_MS
   const app = findApp();
   if (!app || app.missing) throw new Error(app?.missing || NOT_FOUND);
   // --hidden only applies to a Rasto this starts; a running one keeps its window as it is unless --show.
-  const flags = ['--hidden', '--remote', ...(noHud ? ['--no-hud'] : []), ...(show ? ['--show'] : [])];
+  // --no-hud waits for the person to allow it in a dialog; the request id says which answer is ours.
+  const noHudRequest = noHud ? crypto.randomBytes(8).toString('hex') : null;
+  const flags = ['--hidden', '--remote', ...(noHud ? ['--no-hud', `--no-hud-request=${noHudRequest}`] : []), ...(show ? ['--show'] : [])];
+  if (noHud) timeoutMs = Math.max(timeoutMs, 75_000);
   const child = launch(app, flags);
   let exited = null;
   child.on('exit', (code, signal) => (exited = { code, signal }));
@@ -299,7 +305,11 @@ async function start({ show = false, noHud = false, timeoutMs = START_TIMEOUT_MS
     await sleep(250);
     const now = await running();
     // A Rasto that was already running counts once it has taken the flags (a new pid, or the same one re-answering).
-    if (now && (!before || now.info.pid !== before.info.pid || (!show && !noHud) || flagsTaken(now.info, { show, noHud }))) {
+    const noHudAnswer = noHudRequest && now?.info.noHudAnswers ? now.info.noHudAnswers[noHudRequest] : undefined;
+    if (now && noHudRequest && noHudAnswer && noHudAnswer !== 'pending' && noHudAnswer !== 'allowed') {
+      return { ...summary(now, !before && now.info.pid !== holder), ok: false, error: `No HUD was not allowed (${noHudAnswer}): Rasto runs with the HUD` };
+    }
+    if (now && (!noHudRequest || noHudAnswer === 'allowed') && (!before || now.info.pid !== before.info.pid || (!show && !noHud) || flagsTaken(now.info, { show, noHud }))) {
       return summary(now, !before && now.info.pid !== holder);
     }
     if (exited && (exited.error || (exited.code !== 0 && exited.code !== null))) {

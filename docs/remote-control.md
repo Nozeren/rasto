@@ -85,6 +85,14 @@ Changing where a secret is sent clears it: a new `testrail.url` or `testrail.use
 whoever can change a setting could point it at their own server and receive your key on the next post. Addresses must
 be `https://` (`http://` only for `localhost`). Agents can read the TestRail and Rumo settings but not change them.
 
+**Lowering privacy needs the person at the computer.** `browser.keepSecrets true`, `browser.blurSensitive false`,
+`recording.hud false`, `rasto start --no-hud`, and `--no-hud` on a window or screen recording make Rasto show a dialog
+naming that exact change (even when it is hidden; Cancel is the default, no answer in 60 s is a no), and only Allow
+applies it. Nothing a command or an agent sends can confirm it; the answer is `"error": "declined"` or `"timed out"`.
+Raising privacy, and `--no-hud` on tab and API recordings (they have no HUD), need no dialog. This is a guardrail
+against agents using Rasto's API, not a sandbox: anything running as you can edit `settings.json` while Rasto is
+stopped.
+
 ## Recording
 
 ```bash

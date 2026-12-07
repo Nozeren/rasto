@@ -52,3 +52,4 @@ and Chrome), then stop.
 - Fresh app state before every check and every render.
 - Do not edit the app to make the tutorial easier. If a bug blocks the lesson, route around it and tell the user.
 - Never put real credentials or personal data in a script: it is committed, voiced and shown.
+- You can't lower Rasto's privacy settings (keep secrets, stop blurring, no HUD): Rasto asks the person in a dialog.

@@ -137,9 +137,30 @@ function setValue(settings, key, value) {
   return [secret];
 }
 
+/**
+ * Changes that lower privacy: the .har keeps secrets, tab recordings stop blurring secret fields, window and screen
+ * recordings run without the HUD (so nobody on screen sees they are being recorded). Only a person may make them: the
+ * app shows a dialog naming the change and applies it only on Allow (src/main.ts askPerson); nothing an API client sends
+ * can confirm it. So the CLI never writes these to settings.json itself, it goes through the app. Raising privacy is
+ * always allowed. A guardrail for agents, not a sandbox: anything running as the user can edit settings.json while
+ * Rasto is stopped.
+ */
+const LOWERS = {
+  'browser.keepSecrets': { when: true, what: 'keep cookies, credential headers and secret values in the .har (no masking)' },
+  'browser.blurSensitive': { when: false, what: 'stop blurring password, card and other secret fields in tab recordings' },
+  'recording.hud': { when: false, what: 'record windows and screens with no HUD (the person on screen is not told)' },
+};
+
+/** What a change would lower, as a sentence, or null when it doesn't lower privacy (or the value doesn't change). */
+function lowersPrivacy(settings, key, value) {
+  const rule = LOWERS[key];
+  if (!rule || value !== rule.when || getValue(settings, key) === value) return null;
+  return rule.what;
+}
+
 /** Every key with its value, for `rasto config` (secrets as set / not set). */
 function listValues(settings) {
   return Object.fromEntries(Object.keys(KEYS).map((key) => [key, getValue(settings, key)]));
 }
 
-module.exports = { KEYS, CLEARS, isSecret, isCredential, parseValue, getValue, setValue, listValues };
+module.exports = { KEYS, CLEARS, LOWERS, isSecret, isCredential, lowersPrivacy, parseValue, getValue, setValue, listValues };

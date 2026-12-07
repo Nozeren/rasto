@@ -42,7 +42,11 @@ const configKeys = require(path.join(__dirname, '..', 'bin', 'config-keys.js')) 
   /** Answers the secrets it cleared: changing where a secret is sent clears it. */
   setValue(settings: unknown, key: string, value: unknown): string[];
   listValues(settings: unknown): Record<string, unknown>;
+  lowersPrivacy(settings: unknown, key: string, value: unknown): string | null;
 };
+
+/** Who asks, in the confirmation dialog: an API client can't prove it is a person, so it is named as what it is. */
+const VIA_REMOTE = 'A program using Rasto\'s remote control (the rasto command, or an agent)';
 
 let mainWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
@@ -55,7 +59,9 @@ let hidden = (process.argv.includes('--hidden') || process.env.RASTO_HIDDEN === 
 /** `--remote`: serve the remote control for this session, whatever ⚙ Settings says (the saved setting is not changed). */
 let sessionRemote = process.argv.includes('--remote');
 /** `--no-hud`: window and screen recordings show no HUD this session (unattended runs). */
-let sessionNoHud = process.argv.includes('--no-hud');
+let sessionNoHud = false;
+/** Asked for at launch: it lowers privacy, so it waits for the person to allow it (askPerson) once Rasto is ready. */
+const launchedNoHud = process.argv.includes('--no-hud');
 /** Nobody is there to answer a question: hidden, or the development snapshot below. */
 const unattended = () => hidden || !!process.env.RASTO_SNAPSHOT;
 
@@ -949,6 +955,13 @@ async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
   if ([given(body.feature), !!steps, given(body.testrail)].filter(Boolean).length !== 1) {
     return { ok: false, error: 'give one of feature (the absolute path of a .feature file or a .md guide), steps (Gherkin text) or testrail (C101,C102 or R100)' };
   }
+  // No HUD on a window or screen capture records whatever is on screen without telling the person there; a tab or an
+  // API recording has no HUD anyway.
+  if (body.hud === false && !api && !body.tab) {
+    const what = `record the window or screen "${String(body.window ?? '')}" with no HUD (nobody on screen is told)`;
+    const answer = await askPerson(what, VIA_REMOTE);
+    if (!answer.ok) return { ok: false, lowersPrivacy: what, error: answer.error };
+  }
   if (given(body.testrail)) return remoteRecordTestRail(body, api);
   if (steps.length > MAX_STEPS_TEXT) return { ok: false, error: 'steps is longer than 256 KB' };
   const featurePath = String(body.feature ?? '');
@@ -1075,6 +1088,8 @@ async function remotePing(): Promise<unknown> {
     remote: { session: sessionRemote, saved: settings.preferences.remoteControl },
     recording: recordingInProgress(),
     saving: saving > 0,
+    confirming,
+    noHudAnswers,
     userData: app.getPath('userData'),
   };
 }
@@ -1132,6 +1147,68 @@ async function remoteQuit(body: Record<string, unknown>): Promise<unknown> {
   return { ok: true, quitting: true, pid: process.pid, savingFirst: recording || saving > 0 };
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Lowering privacy (bin/config-keys.js LOWERS, a window recorded with no HUD, --no-hud) needs the person at the
+// computer: a native dialog, the one thing that shows even when Rasto is hidden. Whatever asks through the API can't
+// confirm it itself. A guardrail against agents using the API, not a sandbox: settings.json can be edited while Rasto
+// is stopped.
+
+/** At most 60 s; RASTO_CONFIRM_TIMEOUT_MS can only shorten it (tests), which only declines sooner. */
+const CONFIRM_TIMEOUT_MS = Math.min(60_000, Number(process.env.RASTO_CONFIRM_TIMEOUT_MS) || 60_000);
+
+/** The question on screen, for /ping (so a caller, or a test, can see what is being asked). */
+let confirming: { what: string; who: string; since: string } | null = null;
+let confirmQueue: Promise<unknown> = Promise.resolve();
+
+/** Asks the person to allow one change; Cancel is the default, and no answer in time is a no. One dialog at a time. */
+function askPerson(what: string, who: string): Promise<{ ok: true } | { ok: false; error: 'declined' | 'timed out' }> {
+  const asked = confirmQueue.then(async () => {
+    const abort = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      abort.abort();
+    }, CONFIRM_TIMEOUT_MS);
+    confirming = { what, who, since: new Date().toISOString() };
+    try {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        title: 'Rasto: allow lowering privacy?',
+        message: `Allow Rasto to ${what}?`,
+        detail: `Asked by: ${who}.\n\nOnly allow it if you asked for it. Without an answer it is cancelled in ${Math.round(CONFIRM_TIMEOUT_MS / 1000)} s.`,
+        buttons: ['Cancel', 'Allow'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        signal: abort.signal,
+      });
+      if (timedOut) return { ok: false as const, error: 'timed out' as const };
+      return response === 1 ? { ok: true as const } : { ok: false as const, error: 'declined' as const };
+    } finally {
+      clearTimeout(timer);
+      confirming = null;
+    }
+  });
+  confirmQueue = asked.catch(() => undefined);
+  return asked;
+}
+
+/** The answers to --no-hud launches, by the request id the launcher passes (--no-hud-request=<id>), for /ping. */
+const noHudAnswers: Record<string, string> = {};
+
+/** --no-hud (at launch, or handed over by a second launch): no HUD this session, if the person allows it. */
+async function allowNoHud(args: string[]): Promise<void> {
+  const request = args.find((arg) => arg.startsWith('--no-hud-request='))?.slice('--no-hud-request='.length).slice(0, 64);
+  if (sessionNoHud) {
+    if (request) noHudAnswers[request] = 'allowed';
+    return;
+  }
+  if (request) noHudAnswers[request] = 'pending';
+  const answer = await askPerson('record windows and screens with no HUD for the rest of this session (nobody on screen is told)', 'A launch of Rasto with --no-hud (e.g. rasto start --no-hud)');
+  if (answer.ok) sessionNoHud = true;
+  if (request) noHudAnswers[request] = answer.ok ? 'allowed' : answer.error;
+}
+
 /** Tells the page the settings changed outside its dialog (rasto config), so it uses the new ones. */
 function settingsChanged(): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('settings-changed', settings);
@@ -1147,6 +1224,12 @@ async function remoteConfig(body: Record<string, unknown>): Promise<unknown> {
     const key = String(body.key);
     if (!('value' in body)) return { ok: true, key, value: configKeys.getValue(settings, key) };
     const value = configKeys.parseValue(key, body.value, app.getPath('home'));
+    const lowers = configKeys.lowersPrivacy(settings, key, value);
+    if (lowers) {
+      // The dialog names this exact change, and only this change is applied; an Allow is never kept for later.
+      const answer = await askPerson(`set ${key} to ${String(value)}: ${lowers}`, VIA_REMOTE);
+      if (!answer.ok) return { ok: false, lowersPrivacy: lowers, error: answer.error };
+    }
     let cleared: string[] = [];
     if (configKeys.isSecret(key)) {
       const secret = String(value);
@@ -1465,7 +1548,7 @@ function bringToFront(): void {
  */
 function secondLaunch(args: string[]): void {
   const ours = ['--hidden', '--remote', '--no-hud', '--show'];
-  if (args.includes('--no-hud')) sessionNoHud = true;
+  if (args.includes('--no-hud')) void app.whenReady().then(() => allowNoHud(args));
   if (args.includes('--remote') && !sessionRemote) {
     sessionRemote = true;
     // Before ready, whenReady applies it.
@@ -1502,6 +1585,7 @@ if (!app.requestSingleInstanceLock({ argv: process.argv })) {
     applyTestRailCredentials();
     createWindow();
     await applyRemoteControl();
+    if (launchedNoHud) void allowNoHud(process.argv);
     // macOS: clicking the Dock icon or `open -a Rasto` while it runs.
     app.on('activate', showMain);
   });

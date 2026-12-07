@@ -53,4 +53,6 @@ being recorded; pass `hud: false` only when nobody is (an unattended run).
 - Fail on the step where it went wrong: move there with `next` first, so the video and report point at it.
 - Bug reports state only what the evidence shows. Separate what you observed from what you suspect.
 - Never put secrets, passwords or personal data in notes: they go into the video and TestRail.
+- You can't lower privacy (keep secrets in the .har, stop blurring, record a window or screen with no HUD): Rasto asks
+  the person in a dialog. Don't ask them to allow it unless they asked for it.
 - Check a video's frames before telling the user it is safe to share. Blurring is best effort.

@@ -98,9 +98,13 @@ Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional par
 | `rasto_tutorial_render` | `script`, `baseUrl?`, `stages?` (`capture`, `voice`, `compose`), `voice?`, `output?`, `displayHost?` | Starts a render in the background; answers a job id |
 | `rasto_tutorial_status` | `job?` (default the latest) | Stage, progress, and the video, captions and chapters when done |
 | `rasto_tutorial_cancel` | `job?` | Stops a running or queued job |
-| `rasto_config` | `key?`, `value?` | Lists the settings, reads one, or sets one (applies at once). TestRail and Rumo settings are read only (secrets as `set` / `not set`): the person changes them in a terminal, `rasto config set testrail.key -` |
+| `rasto_config` | `key?`, `value?` | Lists the settings, reads one, or sets one (applies at once). TestRail and Rumo settings are read only (secrets as `set` / `not set`): the person changes them in a terminal, `rasto config set testrail.key -`. A change that lowers privacy (keepSecrets, blurSensitive off, no HUD) waits for the person to Allow it in a Rasto dialog |
 | `rasto_post` | `to` (`testrail` or `rumo`), `run?`, `recording?` | Posts the recording just saved to a TestRail run, or sends a recording to Rumo |
 | `rasto_unsaved` | `action?` (`list`, `save`, `discard`, `retry`), `id?` | Recordings that did not finish saving; `retry` tries the last failed save again |
+
+An agent can't lower privacy by itself: keeping secrets in the `.har`, turning off blurring, or recording a window or
+screen with no HUD (`rasto_record` with `hud: false`) shows the person a dialog in Rasto, and only their Allow applies
+it ([details](remote-control.md#settings); a guardrail, not a sandbox).
 
 ## Ask in plain words
 
