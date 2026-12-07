@@ -79,7 +79,7 @@ Cases without an id or without a result are skipped, and an error for one case (
 others. The Done screen lists how each case went, with **Try again** if some failed. Leave the field empty to post
 nothing. The TestRail user needs permission to add results to the run.
 
-From a script or agent, a recording posts only when it passes a run: `rasto-remote record … --run R100` (see
+From a script or agent, a recording posts only when it passes a run: `rasto record … --run R100` (see
 [Remote control](remote-control.md)).
 
 ## Rumo

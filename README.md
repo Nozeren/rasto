@@ -147,8 +147,8 @@ lists every recording; play one inside Rasto and jump to any step. More: [Record
 
 ## For developers and AI agents
 
-Everything the app does can be driven from a script or an agent, with Rasto open and **⚙ Settings → Recording →
-Remote control** on.
+Everything the app does can be driven from a terminal, a script or an agent, without opening its window: Rasto starts
+by itself, hidden, when a command or tool needs it.
 
 - **Claude:** two skills teach a Claude agent to record test runs, turn a failure into a bug report, check a video for
   secrets before it is shared, and make tutorials. Install them with the MCP server as a plugin, no clone needed:
@@ -156,7 +156,8 @@ Remote control** on.
   ([Claude and other MCP clients](docs/claude.md)).
 - **AI video tutorials:** an agent writes a lesson script; Rasto performs it in a hidden Chrome, voices it with an
   offline voice and edits a narrated video with zoom, cursor, callouts and captions ([Tutorials](docs/tutorials.md)).
-- **CLI and HTTP API** for scripts, in this repository ([Remote control](docs/remote-control.md)).
+- **From the terminal:** `rasto record --api --steps …`, `rasto request`, `rasto config set …`, `rasto stop`: the
+  `rasto` command and an HTTP API, in this repository ([From the terminal](docs/remote-control.md)).
 - **pytest-bdd:** a plugin records every browser scenario with the step label following the test
   ([pytest-bdd](docs/pytest-bdd.md)).
 
@@ -173,7 +174,7 @@ Rasto has no AI of its own; the agent brings it.
 | [TestRail and Rumo](docs/testrail-and-rumo.md) | Access, a recipe, loading cases, posting results, sending to Rumo |
 | [Guides](docs/guides.md) | How-to videos from Markdown |
 | [Tutorials](docs/tutorials.md) | AI video tutorials, Piper and Chrome setup, `npm run tutorial` |
-| [Remote control](docs/remote-control.md) | CLI and HTTP API |
+| [From the terminal](docs/remote-control.md) | The `rasto` command (start, config, record, evidence) and the HTTP API |
 | [Claude and MCP](docs/claude.md) | Plugin, skills, MCP tools and their parameters |
 | [pytest-bdd](docs/pytest-bdd.md) | Recording automated scenarios |
 | [Development](docs/development.md) | Running from source, builds, screenshots, releases |

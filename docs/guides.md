@@ -30,6 +30,6 @@ or Blocked. It is saved as `<seq>_<title>.mp4` with its `.json` step log and a `
 headings, each step with the time it first appears), ready to paste as video chapters. A guide gets no clips. History
 marks it with a **GUIDE** pill and has a Guides filter.
 
-From a script: `rasto-remote record guide.md --window <title>` (see [Remote control](remote-control.md)), then
-`rasto-remote done` to end it; `status` says which guide card is on screen (`card`), so a script can wait for it
+From a script: `rasto record guide.md --window <title>` (see [Remote control](remote-control.md)), then
+`rasto done` to end it; `status` says which guide card is on screen (`card`), so a script can wait for it
 before acting.

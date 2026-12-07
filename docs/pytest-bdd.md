@@ -33,7 +33,8 @@ PYTHONPATH=.. pytest -p pytest_rasto --rasto test_api.py
 ## In your project
 
 The plugin is one file and isn't on PyPI: put its folder on `PYTHONPATH` (or copy `pytest_rasto.py` into your
-project). With Rasto running and **⚙ Settings → Recording → Remote control** on:
+project). With Rasto running with remote control on (`rasto start` does both, hidden; or **⚙ Settings → Recording →
+Remote control** in the window):
 
 ```bash
 PYTHONPATH=path/to/rasto/integrations/pytest \

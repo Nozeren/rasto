@@ -62,7 +62,7 @@ script in [`tutorials/rumo-first-run/`](../tutorials/rumo-first-run) is a full 4
 ## The script
 
 A tutorial is one `script.json`: title, the app's address and size, off-camera setup, an intro, parts of steps (what
-the narrator says, what the browser does, an optional callout) and an outro. `rasto-remote tutorial schema` (MCP
+the narrator says, what the browser does, an optional callout) and an outro. `rasto tutorial schema` (MCP
 `rasto_tutorial_schema`) prints the full format with an example. A small step:
 
 ```json
@@ -97,13 +97,13 @@ The [`rasto-tutorials` skill](claude.md) walks an agent through the whole job: a
 a beginner, write the script, check it twice from a fresh app, show you the narration, render, review frames, and test
 the video on a sub-agent that learns the task from it alone.
 
-The same steps by hand, with Rasto running and remote control on (see [Remote control](remote-control.md)):
+The same steps by hand, from a terminal (Rasto starts by itself; see [From the terminal](remote-control.md)):
 
 ```bash
-rasto-remote tutorial check script.json --base-url http://127.0.0.1:3000
-rasto-remote tutorial render script.json --voice en_US-ryan-high
-rasto-remote tutorial status            # stage, progress, and the video when done
-rasto-remote tutorial cancel
+rasto tutorial check script.json --base-url http://127.0.0.1:3000
+rasto tutorial render script.json --voice en_US-ryan-high
+rasto tutorial status            # stage, progress, and the video when done
+rasto tutorial cancel
 ```
 
 Without the app, from a checkout (plain Node; the work folder defaults to `tutorial-output/<slug>/`):

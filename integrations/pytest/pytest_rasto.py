@@ -11,7 +11,8 @@ definition):
 - Any other scenario is an API recording (no video): it starts with the scenario, and every HTTP call made through
   ``requests`` or ``httpx`` (sync or async) while it runs is sent to Rasto, which logs it under the current step.
 
-Nothing in the project under test needs to change. Needs Rasto running with ⚙ Settings → Remote control on, and for
+Nothing in the project under test needs to change. Needs Rasto running with remote control on (``rasto start``, or
+⚙ Settings → Remote control), and for
 video recordings Chromium (Playwright launches it with Rasto's debugging port added). It only uses Rasto's
 remote-control API (see the README, "Remote control") and the standard library; requests and httpx are patched only if
 the project has them, and only while an API recording runs.
@@ -68,7 +69,7 @@ class _Rasto:
         except FileNotFoundError:
             raise pytest.UsageError(
                 f"--rasto: Rasto isn't running with remote control on (no remote.json in {folder}). "
-                "Start Rasto and turn on ⚙ Settings → Remote control."
+                "Run `rasto start` (hidden, remote control on), or open Rasto and turn on ⚙ Settings → Remote control."
             ) from None
         self.url = f"http://127.0.0.1:{remote['port']}"
         self.token = remote["token"]

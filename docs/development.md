@@ -30,9 +30,10 @@ system `unzip` and writes `path.txt`.
 Started from a terminal, it inherits the `TESTRAIL_*` variables (see
 [TestRail](testrail-and-rumo.md#testrail-access)). Permissions per OS: [Platform notes](platforms.md).
 
-`npm start -- --hidden` (or `RASTO_HIDDEN=1`) starts it without the main window; `npx electron .
---user-data-dir=<folder>` starts it with another profile (point the CLI at it with `RASTO_USER_DATA`, see
-[Remote control](remote-control.md#another-profile)).
+`npm start -- --hidden` (or `RASTO_HIDDEN=1`) starts it without the main window, `--remote` with the remote control on
+for that run, `--no-hud` without the recording HUD; `node bin/rasto.js start` does the first two, detached.
+`RASTO_USER_DATA=<folder>` gives it (and the CLI and MCP server) another profile, e.g. for tests that must not touch
+your everyday Rasto (see [From the terminal](remote-control.md#another-profile)).
 
 ## Build the installers
 
@@ -47,7 +48,7 @@ npm run dist:linux   # Linux: release/Rasto-<version>.AppImage
 ## Checking a change
 
 `npm run typecheck` and `npm run build` show that it compiles, not that it works. Exercise the real thing: `npm start`,
-the remote API through `bin/rasto-remote.js`, or the pytest example in
+the remote API through `bin/rasto.js`, or the pytest example in
 [`integrations/pytest/example/`](../integrations/pytest/example). For a recording, check the output file itself.
 
 `RASTO_SNAPSHOT=/tmp/ui.png npm start` renders the app window (only that window, no screen permission needed) to a

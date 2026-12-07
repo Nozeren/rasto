@@ -23,8 +23,11 @@ to use those tools well.
   video on a sub-agent that learns the task from it alone. Needs Chrome and Piper: see
   [What you need](tutorials.md#what-you-need).
 
-Both need the Rasto app ([Install](../README.md#install)) open with **⚙ Settings → Recording → Remote control** on,
-and [Node.js](https://nodejs.org) on the computer: the MCP server is a Node program, whichever way you install it.
+Both need the Rasto app ([Install](../README.md#install)) and [Node.js](https://nodejs.org) on the computer: the MCP
+server is a Node program, whichever way you install it. You never need to open Rasto: the first tool that needs it
+starts it, hidden, with remote control on for that session (see
+[Rasto starts by itself](remote-control.md#rasto-starts-by-itself)); `RASTO_NO_AUTOSTART=1` in the server's
+environment turns that off.
 
 ## Install in Claude Code
 
@@ -42,10 +45,10 @@ If a command is missing, update Claude Code: `claude --version` shows yours, `cl
 **From a checkout instead**, e.g. to try changes to the skills:
 
 ```bash
-alias rasto-remote="node path/to/rasto/bin/rasto-remote.js"
-rasto-remote integration install claude     # registers the MCP server and copies the skills to ~/.claude/skills/rasto-*
-rasto-remote integration status             # what is installed, and whether it is current
-rasto-remote integration uninstall claude
+node path/to/rasto/bin/rasto.js integration install claude   # registers the MCP server and copies the skills to
+                                                             # ~/.claude/skills/rasto-*; offers the rasto command too
+rasto integration status             # what is installed, and whether it is current
+rasto integration uninstall claude
 ```
 
 Install again after updating the checkout: it changes only what is out of date and says what it did. The skills live
@@ -67,8 +70,8 @@ config like this (Claude Desktop, Cursor and others; the file's name and place d
 
 In Claude Code, the same by hand: `claude mcp add rasto -- node /absolute/path/to/rasto/bin/rasto-mcp.js`.
 
-The skills are plain Markdown, so any agent can read them: `rasto-remote skill` lists them, and
-`rasto-remote skill testing` (or `tutorials`) prints one.
+The skills are plain Markdown, so any agent can read them: `rasto skill` lists them, and
+`rasto skill testing` (or `tutorials`) prints one.
 
 `RASTO_USER_DATA=<folder>` in the server's environment points it at another Rasto profile (see
 [Remote control](remote-control.md#another-profile)).
@@ -81,12 +84,12 @@ Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional par
 |---|---|---|
 | `rasto_windows` | | The windows and screens Rasto can record |
 | `rasto_tabs` | | The tabs of the browser on the debugging port |
-| `rasto_record` | `feature` or `steps`, `window?`, `tab?` or `api?`, `subject?`, `config?`, `run?` | Records a `.feature`, a `.md` guide or Gherkin text in the window or tab whose title (or URL) contains the text, or with `api: true` as an API recording (no video); `run` posts the results to that TestRail run |
+| `rasto_record` | `feature`, `steps` or `testrail` (`C101,C102` or `R100`), `window?`, `tab?` or `api?`, `subject?`, `config?`, `run?`, `hud?` | Records a `.feature`, a `.md` guide, Gherkin text or TestRail cases in the window or tab whose title (or URL) contains the text, or with `api: true` as an API recording (no video); `run` posts the results to that TestRail run; `hud: false` records a window with no HUD or countdown (unattended) |
 | `rasto_request` | `method?`, `url`, `headers?`, `body?` or `json?`, `timeoutMs?`, `expect?` | During an API recording: sends the request, logs it (redacted) under the step current when sent, answers the real response (body cut at 64 KB). With `expect` (e.g. 404), `failed` means "not that status" |
 | `rasto_exchange` | `request`, `response` or `error`, `startedAt`, `timeMs` | During an API recording: logs a call made with another client |
 | `rasto_control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done`, `stop` | What the hotkeys do. During an API recording it answers in short: `{ ok, case, step, stepIndex, steps, result?, ended? }` |
 | `rasto_note` | `text` | A note on the step on screen: what it is checking, or why it failed (in short during an API recording, like `rasto_control`) |
-| `rasto_status` | | What Rasto is doing: view, case, step, results, saved file, TestRail outcome |
+| `rasto_status` | | What Rasto is doing: view, case, step, results, saved file, TestRail outcome, `lastSave` (the Done screen), `error`; `running: false` when it isn't running (it doesn't start it) |
 | `rasto_recordings` | `limit?` (20), `filter?` (text, case id or `fail`) | Recent recordings, as History lists them |
 | `rasto_evidence` | `recording?` (id or path, default the latest), `case?` | Per step: time, result, notes, console errors and warnings, failed requests, clips, report path; for an API recording each step's calls (failed ones flagged, `expected` when sent with `expect`) with the first 2 KB of their request and response bodies |
 | `rasto_frames` | `video?` or `recording?`; `at?` (seconds[]), `every?` with `from?`/`to?`, or `step?` (`{ case, step }`); `width?` (960) | JPEG frames to look at, each with its time; at most 60 a call (200 at width ≤ 480), then `next.from`. Not for API recordings |
@@ -95,10 +98,13 @@ Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional par
 | `rasto_tutorial_render` | `script`, `baseUrl?`, `stages?` (`capture`, `voice`, `compose`), `voice?`, `output?`, `displayHost?` | Starts a render in the background; answers a job id |
 | `rasto_tutorial_status` | `job?` (default the latest) | Stage, progress, and the video, captions and chapters when done |
 | `rasto_tutorial_cancel` | `job?` | Stops a running or queued job |
+| `rasto_config` | `key?`, `value?` | Lists the settings, reads one, or sets one (applies at once). TestRail and Rumo settings are read only (secrets as `set` / `not set`): the person changes them in a terminal, `rasto config set testrail.key -` |
+| `rasto_post` | `to` (`testrail` or `rumo`), `run?`, `recording?` | Posts the recording just saved to a TestRail run, or sends a recording to Rumo |
+| `rasto_unsaved` | `action?` (`list`, `save`, `discard`, `retry`), `id?` | Recordings that did not finish saving; `retry` tries the last failed save again |
 
 ## Ask in plain words
 
-With Rasto open and remote control on:
+Rasto doesn't need to be open:
 
 - *"Record this test with Rasto: checkout.feature, in the localhost:3000 tab"*
 - *"Why did the last run fail? Draft a bug report"*

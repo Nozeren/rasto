@@ -145,7 +145,7 @@ Rasto runs as a single instance: launching it again focuses the running one, or 
 misaligned", "retried, it worked the second time". The HUD grows a text box (Enter adds, Esc cancels); click back into
 the browser afterwards. A note shows above the step label for 4 s and is kept under its step in the step log
 (`"notes": [{ "at": "00:12.3", "text": "…" }]`), in History, the HTML report and the TestRail comment. Scripts and
-agents add them through [remote control](remote-control.md) (`rasto-remote note`, MCP `rasto_note`).
+agents add them through [remote control](remote-control.md) (`rasto note`, MCP `rasto_note`).
 
 ## When a recording goes wrong
 
