@@ -81,8 +81,12 @@ async function shot(name, { js = '', delay = 800, target = 'main' } = {}) {
   if (js) await win.webContents.executeJavaScript(`(async () => { ${js} })()`);
   await wait(delay);
   await win.webContents.executeJavaScript(TILDE);
-  await wait(250); // let the offscreen window repaint
-  const image = await (target === 'hud' ? hudWindow() : win).webContents.capturePage();
+  // A full repaint first: the offscreen window otherwise keeps single pixels of the view shown before (the rounded
+  // corners of the recording view's rows were left at the edge of the Done shot).
+  const shown = target === 'hud' ? hudWindow() : win;
+  shown.webContents.invalidate();
+  await wait(250);
+  const image = await shown.webContents.capturePage();
   fs.writeFileSync(path.join(OUT, 'screenshots', `${name}.png`), image.toPNG());
   console.log(`docs/screenshots/${name}.png`);
 }
@@ -286,8 +290,7 @@ async function run() {
     [...document.querySelectorAll('#hr-steps details')].find((d) => d.open)?.scrollIntoView({ block: 'center' });` });
   await shot('settings', { delay: 900, js: `
     ${$('open-settings')}.click(); await new Promise((r) => setTimeout(r, 300));
-    [...document.querySelectorAll('#settings h3, #settings h4, #settings .section-title, #settings legend')]
-      .find((h) => /recording/i.test(h.textContent))?.scrollIntoView();` });
+    document.querySelector('#settings [data-section="set-recording"]').click();` });
 
   shop.close();
 
