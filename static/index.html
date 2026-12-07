@@ -18,6 +18,7 @@
     <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
     <symbol id="i-blocked" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M4.2 11.8l7.6-7.6"/></symbol>
     <symbol id="i-dash" viewBox="0 0 16 16"><path d="M4 8h8"/></symbol>
+    <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.8M8 11v.1"/></symbol>
     <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.2v.1"/></symbol>
     <symbol id="i-note" viewBox="0 0 16 16"><path d="M3 13l.6-3 7.2-7.2a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2L6 12.4z"/></symbol>
     <symbol id="i-prev" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
@@ -124,10 +125,10 @@
             </div>
             <select id="scenario-select" aria-label="Scenario" hidden></select>
             <div id="rows" class="rows" hidden>
-              <div class="label">Examples row to record</div>
+              <div class="label">Examples row to record <button type="button" class="q" aria-label="What is an Examples row?" title="Examples: the table under a Scenario Outline. Each row is one set of values for the same steps, recorded as its own case.">?</button></div>
               <div id="row-chips" class="chips"></div>
             </div>
-            <label id="include-bg-label" class="check"><input id="include-bg" type="checkbox"> Include Background steps</label>
+            <div class="check-line"><label id="include-bg-label" class="check"><input id="include-bg" type="checkbox"> Include Background steps</label><button type="button" class="q" aria-label="What are Background steps?" title="Background: the steps a .feature file runs before every scenario, such as signing in. Included, they are shown and recorded before the case's own steps.">?</button></div>
             <details class="steps-preview">
               <summary id="steps-summary">Steps</summary>
               <div id="case-steps"></div>
@@ -172,7 +173,7 @@
           </div>
           <div id="access-warning" class="notice" hidden></div>
           <div id="wayland-pick" class="pick-row" hidden>
-            <div><b>A window or a screen</b><span>On Wayland the system asks which one, in its own picker. Rasto opens it only when you ask.</span></div>
+            <div><b>A window or a screen</b><span>Your system asks which one when you press the button.</span></div>
             <button id="pick-system" type="button"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg><span>Choose a window or screen…</span></button>
           </div>
           <div id="sources" class="sources"></div>
@@ -185,6 +186,7 @@
         </div>
         <aside class="pane side">
           <h2>Preview</h2>
+          <p id="source-summary" class="source-summary"></p>
           <div class="preview-frame"><canvas id="canvas" width="1600" height="900"></canvas></div>
           <p id="preview-caption" class="hint">Pick a window to see what the video will look like, banner included.</p>
         </aside>
@@ -196,21 +198,25 @@
       <div class="split">
         <div class="pane">
           <div class="form">
-            <label for="out-subject">Subject</label>
+            <label for="out-subject">Subject <button type="button" class="q" aria-label="What is the subject?" title="Subject: what you are testing, for example checkout or login. It names the first folder.">?</button></label>
             <div class="field">
               <input id="out-subject" type="text" list="recent-subjects" placeholder="checkout" aria-describedby="out-subject-help">
               <span id="out-subject-help" class="help">What is being tested. It names the first folder.</span>
             </div>
-            <label for="out-config">Config</label>
+            <label for="out-config">Config <button type="button" class="q" aria-label="What is the config?" title="Config: where the test runs, for example staging_chrome (environment and browser). It names the folder inside the subject's folder.">?</button></label>
             <div class="field">
               <input id="out-config" type="text" list="recent-configs" placeholder="staging_chrome" aria-describedby="out-config-help">
               <span id="out-config-help" class="help">Where it runs: environment and browser. It names the folder inside.</span>
             </div>
-            <span class="form-label">Folder</span>
-            <div class="folder-line"><code id="out-root"></code> <button id="change-root" type="button" class="link">Change</button></div>
+            <span class="form-label" id="out-root-label">Folder</span>
+            <div class="field">
+              <div class="folder-line" role="group" aria-labelledby="out-root-label"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><code id="out-root"></code><button id="change-root" type="button" class="compact">Change…</button></div>
+              <span class="help">The parent folder. Subject and Config make the folders inside it.</span>
+            </div>
             <label for="out-run">TestRail run</label>
             <div class="field">
               <input id="out-run" type="text" placeholder="R100 (optional)" spellcheck="false" autocomplete="off" aria-describedby="out-run-state">
+              <label id="out-post-row" class="check" hidden><input id="out-post" type="checkbox" checked aria-describedby="out-run-state"><span id="out-post-label">Post results to TestRail</span></label>
               <span id="out-run-state" class="help run-hint"></span>
             </div>
           </div>
@@ -218,7 +224,7 @@
             <div class="label">The recording will be saved as</div>
             <div id="file-preview-folder" class="file-folder"></div>
             <code id="file-preview"></code>
-            <div id="file-preview-help" class="help" hidden>The result (pass, fail, blocked or no-result) is filled in when the recording ends.</div>
+            <div id="file-preview-help" class="help" hidden><span class="slot">result</span> becomes pass, fail, blocked or no-result: set when you finish.</div>
           </div>
         </div>
         <aside class="pane side">
@@ -230,7 +236,8 @@
             <div id="summary-source"></div>
             <div id="summary-blur" class="hint"></div>
             <div class="label">While recording</div>
-            <table id="summary-keys" class="keys"></table>
+            <div id="summary-keys-prefix" class="keys-prefix"></div>
+            <div id="summary-keys" class="keys"></div>
           </div>
         </aside>
       </div>
@@ -315,8 +322,6 @@
           <div id="history-run" hidden>
             <div class="hr-head">
               <div id="hr-outcome" class="hr-outcome"></div>
-              <div id="hr-where" class="hr-where"></div>
-              <div id="hr-file" class="hr-file"></div>
               <div id="hr-meta" class="hint"></div>
             </div>
             <div id="hr-evidence" class="hr-evidence"></div>
@@ -334,12 +339,12 @@
               <div class="label">Chapters (click to jump)</div>
               <div id="hr-chapters" class="hr-chapters"></div>
             </div>
-            <div id="hr-clips-box" hidden>
-              <div class="label">Clips</div>
-              <div id="hr-clips" class="hr-clips"></div>
-            </div>
             <div id="hr-steps-label" class="label">Steps (click to jump)</div>
             <div id="hr-steps" class="hr-steps"></div>
+            <div id="hr-clips-box" hidden>
+              <div class="label">Clips <button type="button" class="q" aria-label="What is a clip?" title="A clip is a short video cut from the recording: one per case, and one of the seconds before each Fail. They are saved in the folder named like the recording.">?</button></div>
+              <div id="hr-clips" class="hr-clips"></div>
+            </div>
           </div>
         </aside>
       </div>
@@ -413,7 +418,7 @@
           <h3>Recording</h3>
           <div class="set-row">
             <span class="form-label">Parent folder</span>
-            <div class="field"><div class="folder-line"><code id="settings-root"></code> <button id="settings-change-root" type="button" class="link">Change</button></div><span class="help">Recordings go into subject / config folders inside it.</span></div>
+            <div class="field"><div class="folder-line"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><code id="settings-root"></code><button id="settings-change-root" type="button">Change…</button></div><span class="help">Recordings go into subject / config folders inside it.</span></div>
           </div>
           <div class="set-row">
             <label for="countdown">Countdown</label>
@@ -424,7 +429,7 @@
             <div class="field"><select id="label-corner" aria-describedby="label-corner-help"><option value="left">Bottom left</option><option value="right">Bottom right</option></select><span id="label-corner-help" class="help">Where the step is shown in the video. In tab recordings it moves aside when a click lands under it.</span></div>
           </div>
           <label class="check"><input id="pref-bg" type="checkbox">
-            <span class="check-text"><span>Include Background steps by default</span>
+            <span class="check-text"><span>Include Background steps by default <button type="button" class="q" aria-label="What are Background steps?" title="Background: the steps a .feature file runs before every scenario, such as signing in. Included, they are shown and recorded before the case's own steps.">?</button></span>
             </span>
           </label>
           <label class="check"><input id="pref-clips" type="checkbox">
@@ -459,7 +464,7 @@
 
         <section id="set-testrail">
           <h3>TestRail</h3>
-          <p class="help">Load cases and runs by number, and post each case's result with its clip.</p>
+          <p class="help">Load cases and runs by number, and post each case's result with its clip. The address, user and key are checked and saved together when you press Save.</p>
           <div class="form">
             <label for="tr-url">Address</label>
             <input id="tr-url" type="text" placeholder="https://yourcompany.testrail.io" spellcheck="false">
@@ -477,7 +482,7 @@
 
         <section id="set-rumo">
           <h3>Rumo</h3>
-          <p class="help">Send saved recordings to Rumo: each case becomes a result, with its clip attached.</p>
+          <p class="help">Rumo is a test management app. Send saved recordings to it: each case becomes a result, with its clip attached. The address, project and token are saved together when you press Save.</p>
           <div class="form">
             <label for="rumo-url">Address</label>
             <input id="rumo-url" type="text" placeholder="https://rumo.example.com" spellcheck="false">
@@ -507,7 +512,7 @@
           </label>
           <label class="check"><input id="pref-network" type="checkbox" aria-describedby="pref-network-help">
             <span class="check-text"><span>Save the page's requests</span>
-              <span id="pref-network-help" class="help">As a .har file next to the video.</span>
+              <span id="pref-network-help" class="help">As a .har file next to the video: the list of requests the page made, which browsers' developer tools can open.</span>
             </span>
           </label>
           <div class="set-row">
@@ -521,7 +526,7 @@
           </label>
         </section>
       </div>
-      <div class="settings-foot"><span class="help">Changes are saved as you make them. TestRail and Rumo have their own Save.</span><button type="submit" class="primary">Done</button></div>
+      <div class="settings-foot"><span class="help">Changes are saved as you make them.</span><button type="submit">Close</button></div>
     </form>
   </dialog>
 

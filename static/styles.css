@@ -175,6 +175,8 @@ textarea { width: 100%; padding: var(--sp-2) var(--sp-3); resize: vertical; font
 
 /* Keyboard focus looks the same on everything: one ring, also on text fields. */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The browser's own placeholder grey is 3:1 on these fields: use the muted text colour (AA). */
+::placeholder { color: var(--muted); opacity: 1; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--accent); }
 /* A view takes focus when it opens, for screen readers; it isn't a control. */
 .view:focus { outline: none; }
@@ -226,7 +228,7 @@ main { min-height: 0; position: relative; }
 .view[hidden] { display: none; }
 
 .split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 0.55fr); gap: var(--sp-4); }
-.split.wide-side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.split.wide-side { grid-template-columns: minmax(320px, 0.8fr) minmax(0, 1.2fr); }
 /* A pane scrolls; the 4 px inside keeps a focus ring from being cut at its edge. */
 .pane { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1); margin: calc(-1 * var(--sp-1)); }
 .side { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); margin: 0; }
@@ -272,7 +274,7 @@ main { min-height: 0; position: relative; }
 .list li:focus-visible { outline-offset: -2px; }
 .list li b { font-family: var(--font-mono); }
 .list .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pill { font-size: var(--fs-caption); font-weight: 600; padding: 2px var(--sp-2); border-radius: var(--r-chip); background: var(--c-neutral-tint); color: var(--text); min-width: 72px; text-align: center; white-space: nowrap; }
+.pill { display: inline-flex; align-items: center; justify-content: center; height: 22px; box-sizing: border-box; font-size: var(--fs-caption); font-weight: 600; padding: 0 var(--sp-2); border-radius: var(--r-chip); background: var(--c-neutral-tint); color: var(--text); min-width: 72px; text-align: center; white-space: nowrap; }
 .pill[data-status="passed"] { background: var(--c-pass-tint); color: var(--c-pass); }
 .pill[data-status="failed"] { background: var(--c-fail-tint); color: var(--c-fail); }
 .pill[data-status="blocked"], .pill[data-status="retest"] { background: var(--c-warn-tint); color: var(--c-warn); }
@@ -313,20 +315,26 @@ button.chip.selected { background: var(--accent-fill); border-color: var(--accen
 .unsaved-row .text b { display: block; font-size: var(--fs-row); }
 
 /* ② What to record */
-.sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-3); }
-.source { position: relative; min-height: 0; padding: var(--sp-2); border-color: var(--border); border-radius: var(--r-card); display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); text-align: left; white-space: normal; }
+/* A list, one row per window or tab: it reads the same with one entry as with twenty. */
+.sources { display: flex; flex-direction: column; gap: var(--sp-2); }
+.source { position: relative; min-height: 0; padding: var(--sp-2); border-color: var(--border); border-radius: var(--r-card); display: grid; grid-template-columns: 128px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: var(--sp-3); row-gap: 2px; align-items: center; justify-content: stretch; text-align: left; white-space: normal; }
 .source:hover:not(.selected) { border-color: var(--control-border); }
-.source img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-chip); background: #000; }
+.source img { grid-row: 1 / 3; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-chip); background: #000; }
+.source .kind { grid-column: 2; align-self: end; }
+.source .name { grid-column: 2; align-self: start; }
 .source .kind { font-size: var(--fs-caption); font-weight: 600; color: var(--muted); }
 .source .name { font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Selected: a thicker edge and a "Selected" badge, not the edge colour alone. */
-.source.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-tint); }
-.source .selected-badge { position: absolute; top: var(--sp-3); right: var(--sp-3); display: inline-flex; align-items: center; gap: 4px; padding: 2px var(--sp-2) 2px 6px; border-radius: var(--r-chip); background: var(--accent-fill); color: #fff; font-size: var(--fs-caption); font-weight: 700; }
+.source.selected { border-color: var(--control-border); --bar: var(--accent); background: var(--surface-2); }
+.source .selected-badge { grid-column: 3; grid-row: 1 / 3; margin-right: var(--sp-2); display: inline-flex; align-items: center; gap: 4px; padding: 2px var(--sp-2) 2px 6px; border-radius: var(--r-chip); background: var(--accent-fill); color: #fff; font-size: var(--fs-caption); font-weight: 700; }
 .source .selected-badge .icon { width: 14px; height: 14px; stroke-width: 2.25; }
 .pick-row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
 .pick-row > div { flex: 1; min-width: 220px; display: flex; flex-direction: column; font-size: var(--fs-body); color: var(--muted); }
 .pick-row b { font-size: var(--fs-row); color: var(--text); }
-.preview-frame { border-radius: var(--r-control); overflow: hidden; background: #000; }
+.preview-frame { flex: none; border-radius: var(--r-control); overflow: hidden; background: #000; }
+.source-summary { margin: 0 0 var(--sp-3); font-size: var(--fs-row); color: var(--text); }
+.source-summary:empty { display: none; }
+.check-line { display: flex; align-items: center; gap: var(--sp-1); }
 #canvas { width: 100%; height: auto; display: block; }
 
 /* ③ Save to: labels in one column, each field with its line of help under it. */
@@ -335,21 +343,32 @@ button.chip.selected { background: var(--accent-fill); border-color: var(--accen
 .form > input { width: 100%; }
 .field { display: flex; flex-direction: column; min-width: 0; }
 .field input[type="text"], .field select { width: 100%; }
+/* Selects look like the inputs: the system's arrow is replaced by a drawn chevron. */
+select { appearance: none; -webkit-appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; text-overflow: ellipsis; }
+/* A "?" next to a word that needs explaining: the answer is its tooltip (and its accessible description). */
+button.q { display: inline-flex; align-items: center; justify-content: center; gap: 0; width: 16px; height: 16px; min-height: 0; min-width: 0; padding: 0; margin: 0 0 0 4px; vertical-align: middle; border-radius: 50%; border: 1px solid var(--control-border); background: none; color: var(--muted); font-size: 11px; font-weight: 700; line-height: 1; text-transform: none; letter-spacing: 0; cursor: help; flex: none; }
+button.q:hover, button.q:focus-visible { color: var(--text); border-color: var(--text); }
 .field .unit { display: flex; align-items: center; gap: var(--sp-2); }
-.folder-line { display: flex; gap: var(--sp-3); align-items: center; min-width: 0; min-height: var(--h-control); }
-.folder-line code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-hint[data-on="true"] { color: var(--text); font-weight: 600; }
+.folder-line { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; min-height: var(--h-control); box-sizing: border-box; padding: 0 var(--sp-1) 0 var(--sp-3); border: 1px solid var(--control-border); border-radius: var(--r-control); background: var(--surface); }
+.folder-line > .icon { color: var(--muted); flex: none; }
+.folder-line code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-line button { flex: none; min-height: var(--h-compact); padding: 0 var(--sp-3); }
+.field .check { margin: 0; }
+.file-preview .help .slot { padding: 0 var(--sp-1); border-radius: var(--r-chip); background: var(--c-neutral-tint); font-family: var(--font-mono); font-weight: 600; color: var(--text); }
 .file-preview { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); }
 .file-folder { font: var(--fs-body) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
 .file-preview code { display: block; font-size: var(--fs-row); font-weight: 600; overflow-wrap: anywhere; margin-top: 2px; }
 .file-preview code .slot { padding: 0 var(--sp-1); border-radius: var(--r-chip); background: var(--c-neutral-tint); font-weight: 600; }
 .summary { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-body); }
 .summary .label { margin: var(--sp-3) 0 var(--sp-1); }
+.summary .label:first-child { margin-top: 0; }
 .summary-list { margin: 0; padding-left: 20px; }
-.keys { border-collapse: collapse; }
-.keys td { padding: 3px var(--sp-3) 3px 0; white-space: nowrap; }
-.keys td:last-child { white-space: normal; }
-.keys kbd + kbd { margin-left: 3px; }
+.keys-prefix { font-size: var(--fs-body); color: var(--text); margin-bottom: var(--sp-2); }
+.keys-prefix kbd { margin: 0 1px; }
+.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-2) var(--sp-4); font-size: var(--fs-body); }
+.keys .key-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.keys .key { display: inline-flex; gap: 3px; flex: none; }
+.keys kbd { font-size: var(--fs-body); min-width: 28px; text-align: center; }
 
 /* Action bar */
 .actionbar { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-2) var(--sp-4); background: var(--surface); border-top: 1px solid var(--border); }
@@ -378,9 +397,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .settings-nav button { justify-content: flex-start; border: none; background: none; color: var(--text); }
 .settings-nav button:hover { background: var(--surface-2); }
 .settings-nav button[aria-current="true"] { background: var(--accent-tint); color: var(--accent); font-weight: 600; }
-.settings-body { overflow: auto; padding: var(--sp-2) var(--sp-5) var(--sp-5); scroll-behavior: smooth; }
-.settings-body section { padding: var(--sp-4) 0 var(--sp-5); border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
-.settings-body section:last-child { border-bottom: none; min-height: 100%; }
+.settings-body { overflow: auto; padding: var(--sp-2) var(--sp-5) var(--sp-5); }
+.settings-body section { padding: var(--sp-4) 0 var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
+.settings-body section[hidden] { display: none; }
+/* One layout for every row: the label column, then the control. A checkbox sits in the control column. */
+.settings-body section > .check { margin-left: calc(136px + var(--sp-4)); }
+.settings-body .tr-actions { margin-left: calc(136px + var(--sp-4)); }
 .settings-body h3 { margin-bottom: 0; }
 .settings-body section > .help { margin: 0 0 var(--sp-2); }
 .set-row { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: var(--sp-4); align-items: start; padding: var(--sp-2) 0; }
@@ -406,8 +428,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .run { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--sp-1); min-height: 0; padding: var(--sp-3); text-align: left; white-space: normal; border-color: var(--border); border-radius: var(--r-card); background: var(--surface); }
 .run:hover:not(.selected) { border-color: var(--control-border); background: var(--surface); }
 /* Selected is blue (it is a choice); how the run went is the chip's colour and word. */
-.run.selected { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-tint); }
+.run.selected { border-color: var(--control-border); --bar: var(--accent); background: var(--surface-2); }
 .run-top { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.run-top .state-chip.small { min-width: 0; }
 .run-top .when { margin-left: auto; font-size: var(--fs-caption); color: var(--muted); white-space: nowrap; }
 .run-cases { font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-cases b { font-family: var(--font-mono); font-weight: 600; }
@@ -415,25 +438,31 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #history-detail { padding-top: 0; }
 #history-run { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-4); }
 .hr-head { display: flex; flex-direction: column; gap: 2px; }
-.hr-outcome { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--fs-screen); font-weight: 600; }
-.hr-where { font-size: var(--fs-row); }
-.hr-file { font: var(--fs-body) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+.hr-outcome { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.hr-title { font-size: var(--fs-card); font-weight: 600; margin-right: var(--sp-1); }
+.hr-outcome .state-chip.small { min-width: 0; }
 .hr-head .hint { margin: 0; }
 /* The player is taller than the picture by the height of its controls, so they don't cover the step label. */
 .hr-player { border-radius: var(--r-control); overflow: hidden; background: #000; }
 #hr-video { display: block; width: 100%; margin: 0 auto; object-fit: contain; object-position: top; background: #000; }
-.hr-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+/* The actions stay in reach while the steps scroll under them. */
+.hr-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--sp-1)); padding: var(--sp-2) var(--sp-1); background: var(--surface); border-bottom: 1px solid var(--border); }
 .hr-steps { display: flex; flex-direction: column; gap: 2px; }
 /* The case stays in sight while its steps scroll. */
-.hr-case { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); padding: var(--sp-2) 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: var(--fs-row); }
+.hr-case { position: sticky; top: 53px; z-index: 1; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); padding: var(--sp-2) 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: var(--fs-row); }
 .hr-case > span:nth-child(2) { white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-body); }
 .hr-case .hint { margin: 0; font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hr-step { display: grid; grid-template-columns: 64px 96px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: baseline; justify-content: stretch; min-height: 0; padding: 6px var(--sp-2); border: none; border-radius: var(--r-control); background: none; font-size: var(--fs-body); line-height: 1.4; text-align: left; white-space: normal; }
 .hr-step:hover:not(.static) { background: var(--surface-2); }
 /* Blue: the step being played. Red: the step a case failed at. Never the same mark. */
-.hr-step.current { background: var(--accent-tint); box-shadow: inset 3px 0 0 var(--accent); }
-.hr-step.failed-here { box-shadow: inset 3px 0 0 var(--c-fail); }
-.hr-step.failed-here.current { box-shadow: inset 3px 0 0 var(--accent); }
+.hr-step.current { background: var(--accent-tint); --bar: var(--accent); }
+/* The step a case was failed on stays red, also while it is the one playing (then the time is bold). */
+.hr-step.failed-here, .hr-step.failed-here.current, .hr-step.failed-here:hover:not(.static) { background: var(--c-fail-tint); --bar: var(--c-fail); }
+.hr-step.failed-here .at { color: var(--c-fail); }
+.hr-step.current .at { font-weight: 800; }
+.hr-cause { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin: 0 0 var(--sp-1) 72px; font-size: var(--fs-body); color: var(--c-warn); }
+.hr-cause .icon { width: 14px; height: 14px; align-self: center; flex: none; }
+.hr-cause b { font-weight: 600; }
 .hr-step .at { font: 600 var(--fs-caption) var(--font-mono); color: var(--accent); }
 .hr-step .pos { color: var(--muted); font-size: var(--fs-caption); }
 .hr-step .flag { display: inline-flex; align-items: center; gap: 4px; color: var(--c-fail); font-size: var(--fs-caption); font-weight: 700; white-space: nowrap; }
@@ -441,16 +470,18 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .hr-step.static { cursor: default; }
 .hr-step.static .at { color: var(--muted); }
 .hr-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-span.chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-caption); font-weight: 600; padding: 3px var(--sp-2); border-radius: var(--r-chip); background: var(--c-neutral-tint); color: var(--text); }
+/* One chip: 22 px high, four meanings (pass, fail, warn, neutral). A count that is only information is plain text. */
+span.chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; box-sizing: border-box; font-size: var(--fs-caption); font-weight: 600; padding: 0 var(--sp-2) 0 6px; border-radius: var(--r-chip); background: var(--c-neutral-tint); color: var(--text); white-space: nowrap; }
 span.chip .icon { width: 14px; height: 14px; }
 span.chip.error { background: var(--c-fail-tint); color: var(--c-fail); }
 span.chip.warn { background: var(--c-warn-tint); color: var(--c-warn); }
 span.chip.ok { background: var(--c-pass-tint); color: var(--c-pass); }
-span.chip.muted { color: var(--muted); font-weight: 400; }
+span.chip.muted { background: none; padding: 0; color: var(--muted); font-weight: 400; }
 span.chip.note { background: var(--c-note-tint); color: var(--c-note); }
 .hr-playing { font-size: var(--fs-body); color: var(--muted); }
-.hr-clips, .hr-chapters { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-2); }
-.hr-clip { display: grid; grid-template-columns: minmax(70px, auto) 96px minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; justify-content: stretch; text-align: left; min-height: var(--h-compact); padding: var(--sp-1) var(--sp-3); font-size: var(--fs-body); }
+.hr-chapters { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-2); }
+.hr-clips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.hr-clip { display: inline-flex; gap: var(--sp-2); align-items: center; text-align: left; min-height: var(--h-compact); padding: var(--sp-1) var(--sp-3); font-size: var(--fs-body); }
 .hr-clip.failure b { color: var(--c-fail); }
 .hr-clip .hint { margin: 0; }
 .hr-chapter { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-2); justify-content: stretch; text-align: left; min-height: var(--h-compact); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-body); border: none; background: none; }
@@ -468,6 +499,8 @@ span.chip.note { background: var(--c-note-tint); color: var(--c-note); }
 .hr-extras li.muted { display: block; color: var(--muted); padding-left: 64px; }
 .hr-extras .at { font: 600 var(--fs-caption) var(--font-mono); padding: 0; text-align: left; }
 .hr-extras .at.static { color: var(--muted); }
+/* Same moment as the line above: no time again, a rail instead. */
+.hr-extras li.same .at { min-height: 0; height: 1em; border-left: 2px solid var(--border); margin-left: var(--sp-3); border-radius: 0; }
 /* An API recording's calls: the same columns as the live view. */
 .hr-extras li.call-row { grid-template-columns: 56px 48px 96px minmax(0, 1fr) 56px; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-control); background: var(--surface-2); }
 .hr-extras li.call-row .method, .hr-extras li.call-row .status { font: 700 var(--fs-caption) var(--font-mono); }
@@ -503,7 +536,6 @@ span.chip.note { background: var(--c-note-tint); color: var(--c-note); }
 @media (prefers-reduced-motion: reduce) {
   .state-chip .icon { animation: none !important; }
   button:active:not(:disabled) { transform: none; }
-  .settings-body { scroll-behavior: auto; }
 }
 
 /* A small window: the two panes keep their places, with less air. */
@@ -512,6 +544,7 @@ span.chip.note { background: var(--c-note-tint); color: var(--c-note); }
   .start-grid { grid-template-columns: minmax(0, 1fr); }
   .settings { grid-template-columns: 136px minmax(0, 1fr); }
   .set-row, .settings-body .form { grid-template-columns: 112px minmax(0, 1fr); }
+  .settings-body section > .check, .settings-body .tr-actions { margin-left: calc(112px + var(--sp-4)); }
 }
 
 /* Recording view: layout (its look is further down). */
@@ -542,7 +575,7 @@ button.result.blocked { background: var(--c-warn-fill); border-color: var(--c-wa
 .note-form input { flex: 1; min-width: 0; }
 
 /* Done: layout (its look is further down). */
-.done-view { margin: auto; display: flex; flex-direction: column; }
+.done-view { margin: var(--sp-6) auto auto; display: flex; flex-direction: column; }
 .done-view progress { width: 100%; }
 .done-actions { display: flex; flex-wrap: wrap; }
 .done-testrail ul { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: var(--sp-1); }
@@ -604,7 +637,7 @@ button.result.blocked { background: var(--c-warn-fill); border-color: var(--c-wa
 .rec-steps .step-line { font-size: var(--fs-body); padding: 6px var(--sp-3); border-radius: var(--r-control); display: flex; gap: 6px; align-items: baseline; }
 .rec-steps .step-line .mark { width: 14px; flex: none; color: var(--muted); }
 .rec-steps .step-line .mark .icon { width: 14px; height: 14px; }
-.rec-steps .step-line.current { background: var(--surface-2); font-weight: 600; box-shadow: inset 3px 0 0 var(--text); }
+.rec-steps .step-line.current { background: var(--surface-2); font-weight: 600; --bar: var(--text); }
 .rec-steps .step-line.current .mark { color: var(--text); }
 .rec-steps .step-line .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }
 .rec-steps .step-line:focus-visible { outline-offset: -2px; }
@@ -649,8 +682,10 @@ button.result.blocked { background: var(--c-warn-fill); border-color: var(--c-wa
 .done-mark[data-outcome="pass"] { background: var(--c-pass-tint); color: var(--c-pass); }
 .done-mark[data-outcome="fail"], .done-mark[data-outcome="notsaved"] { background: var(--c-fail-tint); color: var(--c-fail); }
 .done-mark[data-outcome="blocked"], .done-mark[data-outcome="stopped"] { background: var(--c-warn-tint); color: var(--c-warn); }
+.done-mark[data-outcome="mixed"] { background: var(--c-neutral-tint); color: var(--text); }
 .done-title { font-size: var(--fs-outcome); font-weight: 700; line-height: 1.2; margin: 0; }
-.done-sub { font-size: var(--fs-row); color: var(--muted); margin-top: 2px; }
+.done-sub { font-size: var(--fs-row); color: var(--muted); margin-top: var(--sp-1); display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.done-sub .state-chip.small { min-width: 0; }
 .done-sub .icon { width: 14px; height: 14px; }
 .done-view .queue { margin: 0; gap: var(--sp-1); flex: none; }
 .done-view .queue li { border-radius: var(--r-control); padding: var(--sp-2) var(--sp-3); gap: var(--sp-3); }
@@ -664,10 +699,10 @@ button.result.blocked { background: var(--c-warn-fill); border-color: var(--c-wa
 .kv dt { font-size: var(--fs-body); color: var(--muted); }
 .kv dd { margin: 0; font-size: var(--fs-body); min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px var(--sp-4); align-items: baseline; }
 .kv dd code { font-size: var(--fs-body); }
-.kv dd .fact .icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
-.kv dd .fact.bad { color: var(--c-fail); font-weight: 600; }
-.kv dd .fact.warn { color: var(--c-warn); font-weight: 600; }
-.kv dd .fact.ok { color: var(--c-pass); }
+.kv dd .facts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.kv dd .facts.plain { gap: 0; color: var(--text); }
+.kv dd .facts.plain .fact:not(:last-child)::after { content: "·"; margin: 0 var(--sp-2); color: var(--muted); }
+.kv dd.done-testrail > .chip { margin-bottom: var(--sp-1); }
 .kv dd ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; flex-basis: 100%; }
 .kv dd .dim { color: var(--muted); }
 .done-raw { font-size: var(--fs-caption); color: var(--muted); }
@@ -681,11 +716,21 @@ button.result.blocked { background: var(--c-warn-fill); border-color: var(--c-wa
 .kv dd.done-testrail li b .icon { width: 14px; height: 14px; }
 .done-view .hint { margin: 0; font-size: var(--fs-body); }
 
-/* On a big window the block grows with it, and sits a little above the middle. */
+/* On a big window the block grows with it. */
 @media (min-width: 1400px) and (min-height: 860px) {
-  .done-view { width: min(100%, 920px); gap: var(--sp-5); margin-top: 12vh; --fs-outcome: 36px; --fs-body: 14px; --fs-row: 16px; }
+  .done-view { width: min(100%, 920px); gap: var(--sp-5); margin-top: 48px; --fs-outcome: 36px; --fs-body: 14px; --fs-row: 16px; }
   .done-mark { width: 64px; height: 64px; }
   .done-mark .icon { width: 34px; height: 34px; }
   .kv > div { grid-template-columns: 120px minmax(0, 1fr); padding: var(--sp-3) var(--sp-5); }
   .done-actions button { min-height: var(--h-primary); padding: 0 var(--sp-5); }
+}
+
+/*
+ * The bar at the left of a selected or current row is an element of its own, inside the row. As an inset shadow on a
+ * rounded row it painted one pixel outside the row's corners, and those pixels stayed on screen after the row changed
+ * (the stray marks at the left edge of the recording and Done screens).
+ */
+.source.selected, .run.selected, .hr-step.current, .hr-step.failed-here, .rec-steps .step-line.current { position: relative; }
+.source.selected::before, .run.selected::before, .hr-step.current::before, .hr-step.failed-here::before, .rec-steps .step-line.current::before {
+  content: ""; position: absolute; left: 1px; top: 5px; bottom: 5px; width: 3px; border-radius: 2px; background: var(--bar);
 }

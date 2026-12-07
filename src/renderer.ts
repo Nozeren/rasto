@@ -94,7 +94,7 @@ let loadedRunId: number | null = null;
 /** How sending the last recording to Rumo went, for the Done screen. */
 let rumoOutcome: { state: 'posting' } | { state: 'error'; error: string } | ({ state: 'done' } & Extract<RumoPostResult, { ok: true }>) | null = null;
 /** How posting the last recording to TestRail went, for the Done screen and the remote status. */
-let testrailOutcome: { state: 'posting' | 'done' | 'error'; run: string; cases?: TestRailCaseOutcome[]; error?: string } | null = null;
+let testrailOutcome: { state: 'posting' | 'done' | 'error' | 'off'; run: string; cases?: TestRailCaseOutcome[]; error?: string } | null = null;
 let queue: ActiveCase[] = [];
 
 // Source + preview
@@ -289,7 +289,7 @@ function elapsedMs(): number {
 function acceleratorParts(accelerator: string): string[] {
   const names: Record<string, string> = IS_MAC
     ? { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘', Right: '→', Left: '←', Up: '↑', Down: '↓', Space: '␣' }
-    : { Control: 'Ctrl', Command: 'Win' };
+    : { Control: 'Ctrl', Command: 'Win', Right: '→', Left: '←', Up: '↑', Down: '↓' };
   return accelerator.split('+').filter(Boolean).map((part) => names[part] ?? part);
 }
 
@@ -666,6 +666,7 @@ async function loadInput(input: string): Promise<void> {
     runTests = result.run.tests;
     loadedRunId = result.run.id;
     $<HTMLInputElement>('out-run').value = `R${result.run.id}`;
+    $<HTMLInputElement>('out-post').checked = true;
     $<HTMLDivElement>('run-title').textContent = `Run ${result.run.id} · ${result.run.name} · ${runTests.length} tests`;
     $<HTMLDivElement>('run-box').hidden = false;
     $<HTMLInputElement>('run-filter').value = '';
@@ -767,6 +768,15 @@ async function enterSource(): Promise<void> {
 /** A source is being drawn into the canvas: a captured window or screen, or a browser tab's frames. */
 function previewing(): boolean {
   return stream !== null || (tabStreaming && tabFrame !== null);
+}
+
+/** Above the preview, in one line: which cases will be recorded, on what, at what size. */
+function showRecordSummary(what: string, width: number, height: number): void {
+  const cases = queue.length ? queue : [currentCase()].filter((c): c is ActiveCase => !!c);
+  const names = cases.map((c) => c.label);
+  const which = !cases.length ? '' : cases.length === 1 ? `${names[0]} ` : `${cases.length} cases (${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}) `;
+  $<HTMLParagraphElement>('source-summary').textContent = `Will record ${which}on ${what}, ${width}×${height}.`;
+  $<HTMLParagraphElement>('preview-caption').textContent = 'This is what the video will look like, step label included.';
 }
 
 /**
@@ -995,8 +1005,7 @@ async function startTabPreview(source: CaptureSource): Promise<void> {
   canvasEl.width = frame.naturalWidth - (frame.naturalWidth % 2);
   canvasEl.height = frame.naturalHeight - (frame.naturalHeight % 2);
   drawHandle = window.setInterval(drawFrame, 1000 / CAPTURE_FPS);
-  $<HTMLParagraphElement>('preview-caption').textContent =
-    `Browser tab "${source.name}" · ${canvasEl.width}×${canvasEl.height}. This is what the video will look like.`;
+  showRecordSummary(`the browser tab "${source.name}"`, canvasEl.width, canvasEl.height);
   setStatus(`Will record the browser tab "${source.name}".`, 'ok');
 }
 
@@ -1049,8 +1058,7 @@ async function startPreview(): Promise<void> {
   canvasEl.width = width;
   canvasEl.height = height;
   drawHandle = window.setInterval(drawFrame, 1000 / CAPTURE_FPS);
-  $<HTMLParagraphElement>('preview-caption').textContent =
-    `${selectedSource.name} · ${width}×${height}. This is what the video will look like.`;
+  showRecordSummary(`"${selectedSource.name}"`, width, height);
   setStatus(`Will record "${selectedSource.name}".`, 'ok');
   const source = selectedSource;
   if (!(await pictureArrives(PICTURE_TIMEOUT_MS)) && selectedSource === source && stream) {
@@ -1082,35 +1090,52 @@ async function enterSave(): Promise<void> {
   renderRunState();
   $<HTMLDivElement>('summary-blur').textContent = blurSummary();
 
-  const keys = $<HTMLTableElement>('summary-keys');
+  // The hotkeys: what they all start with is said once ("Ctrl + Alt +"), then one key per action in a compact grid.
+  const keys = $<HTMLDivElement>('summary-keys');
+  const prefix = $<HTMLDivElement>('summary-keys-prefix');
   keys.innerHTML = '';
+  prefix.innerHTML = '';
   if (settings) {
     const hotkeys = settings.hotkeys;
     const guide = queue.some((c) => c.guide);
-    (Object.keys(HOTKEY_LABELS) as HotkeyAction[]).forEach((action) => {
-      // A guide ends with Done (the Pass hotkey) and has no Fail or Blocked.
-      if (guide && (action === 'fail' || action === 'blocked')) return;
-      const tr = el('tr');
-      const key = el('td');
-      key.append(...keycaps(hotkeys[action]));
-      tr.append(key, el('td', '', guide && action === 'pass' ? 'Guide done' : HOTKEY_LABELS[action]));
-      keys.appendChild(tr);
+    // A guide ends with Done (the Pass hotkey) and has no Fail or Blocked.
+    const actions = (Object.keys(HOTKEY_LABELS) as HotkeyAction[]).filter((action) => !(guide && (action === 'fail' || action === 'blocked')));
+    const parts = actions.map((action) => acceleratorParts(hotkeys[action]));
+    const set = parts.filter((p) => p.length);
+    const lead = set.length ? set[0].slice(0, -1) : [];
+    const shared = lead.length > 0 && set.every((p) => p.length === lead.length + 1 && lead.every((k, i) => p[i] === k));
+    if (shared) {
+      prefix.append('Hold ', ...lead.flatMap((k, i) => (i ? [' + ', el('kbd', '', k)] : [el('kbd', '', k)])), ' and press:');
+    }
+    prefix.hidden = !shared;
+    actions.forEach((action, i) => {
+      const row = el('div', 'key-row');
+      const key = el('span', 'key');
+      const caps = shared ? parts[i].slice(-1) : parts[i];
+      if (caps.length) key.append(...caps.map((k) => el('kbd', '', k)));
+      else key.append(el('span', 'dim', 'not set'));
+      row.append(key, el('span', 'what', guide && action === 'pass' ? 'Guide done' : HOTKEY_LABELS[action]));
+      keys.append(row);
     });
   }
 }
 
-/** Says in words whether results will be posted to TestRail, and where. */
 function renderRunState(): void {
   const run = $<HTMLInputElement>('out-run').value.trim();
   const state = $<HTMLSpanElement>('out-run-state');
   const guide = queue.some((c) => c.guide);
   const id = /^R?\d+$/i.test(run) ? `R${run.replace(/^R/i, '')}` : run;
-  state.dataset.on = String(!!run && !guide);
+  // With a run, posting is a choice the person can see and turn off here, on by default.
+  const post = $<HTMLInputElement>('out-post');
+  $<HTMLLabelElement>('out-post-row').hidden = !run || guide;
+  $<HTMLSpanElement>('out-post-label').textContent = `Post results to TestRail run ${id}`;
   state.textContent = guide
     ? 'A guide has no result to post.'
-    : run
-      ? `On: each case's result is posted to TestRail run ${id} when the recording is saved, with its clip and logs.`
-      : 'Off: results are not posted to TestRail. Type a run (R100) to post them.';
+    : !run
+      ? 'Optional. Without a run nothing is posted to TestRail.'
+      : post.checked
+        ? 'Each case\'s result is posted when the recording is saved, with its clip and logs.'
+        : 'Nothing is posted. You can still post from the last screen.';
 }
 
 function fillDatalist(id: string, values: string[]): void {
@@ -2179,7 +2204,12 @@ async function saveApiRecording(meta: RecordingMeta): Promise<void> {
 
 async function postIfAsked(result: SaveResult): Promise<void> {
   const run = $<HTMLInputElement>('out-run').value.trim();
-  if (result.ok && run && !loggedCases.some((c) => c.guide)) await postToTestRail(run);
+  if (!result.ok || !run) return;
+  // A run was set: the Done screen always says what happened with it, also when nothing was posted.
+  if (loggedCases.some((c) => c.guide)) testrailOutcome = { state: 'off', run, error: 'a guide has no result to post.' };
+  else if (!$<HTMLInputElement>('out-post').checked) testrailOutcome = { state: 'off', run, error: 'posting was turned off on Save to.' };
+  else return postToTestRail(run);
+  renderTestRail();
 }
 
 function setDoneNotice(text: string): void {
@@ -2194,7 +2224,7 @@ function fillNotice(notice: HTMLElement, text: string): void {
 }
 
 /** The Done screen's mark: the outcome picks its colours (styles.css .done-mark), the icon says it without colour. */
-function setDoneMark(outcome: 'saving' | 'saved' | 'pass' | 'fail' | 'blocked' | 'stopped' | 'notsaved', iconName: string): void {
+function setDoneMark(outcome: 'saving' | 'saved' | 'pass' | 'fail' | 'blocked' | 'stopped' | 'mixed' | 'notsaved', iconName: string): void {
   $<HTMLDivElement>('done-icon').dataset.outcome = outcome;
   $<HTMLElement>('done-icon-use').setAttribute('href', `#i-${iconName}`);
 }
@@ -2212,22 +2242,46 @@ function doneSaving(title: string, sub: string): void {
   lastLog = '';
 }
 
+/** "1 passed, 1 failed, 1 blocked, 1 without a result": the counts in the one order used everywhere. */
+function countsInWords(results: (string | null | undefined)[]): string {
+  const count = (result: string) => results.filter((r) => (r ?? 'none') === result).length;
+  const none = results.filter((r) => !['pass', 'fail', 'blocked', 'done'].includes(r ?? '')).length;
+  return [count('pass') && `${count('pass')} passed`, count('fail') && `${count('fail')} failed`, count('blocked') && `${count('blocked')} blocked`, none && `${none} without a result`]
+    .filter(Boolean).join(', ');
+}
+
+/** One chip per result that happened, each in its own colour: "1 passed" "1 failed". The same order as the words. */
+function countChips(results: (string | null | undefined)[]): HTMLSpanElement[] {
+  const count = (result: string) => results.filter((r) => r === result).length;
+  const none = results.filter((r) => !['pass', 'fail', 'blocked', 'done'].includes(r ?? '')).length;
+  return [
+    count('pass') ? stateChip('pass', 'check', `${count('pass')} passed`, true) : null,
+    count('fail') ? stateChip('fail', 'x', `${count('fail')} failed`, true) : null,
+    count('blocked') ? stateChip('blocked', 'blocked', `${count('blocked')} blocked`, true) : null,
+    none ? stateChip('stopped', 'dash', `${none} without a result`, true) : null,
+  ].filter((c): c is HTMLSpanElement => !!c);
+}
+
 /**
- * How the run went, in words, for the Done screen's headline: "2 passed", "1 passed, 1 failed", "Stopped early: no
- * result". The mark follows the worst of them, so a run without a result never looks like a pass.
+ * How the run went, for the Done screen: one chip per result that happened ("1 passed", "1 failed"), each in its own
+ * colour, and the big mark. The mark is red only when every case failed and green only when every case passed; a
+ * mixed run is neutral, so one failure doesn't paint a saved recording as all bad.
  */
-function runOutcome(): { headline: string; outcome: 'pass' | 'fail' | 'blocked' | 'stopped'; icon: string } {
+function runOutcome(): { chips: HTMLElement[]; outcome: 'pass' | 'fail' | 'blocked' | 'stopped' | 'mixed'; icon: string } {
   if (loggedCases.some((c) => c.guide)) {
-    return loggedCases.every((c) => c.result) ? { headline: 'Guide recorded', outcome: 'pass', icon: 'check' } : { headline: 'Stopped early: guide not finished', outcome: 'stopped', icon: 'warn' };
+    return loggedCases.every((c) => c.result)
+      ? { chips: [stateChip('pass', 'check', 'Guide recorded', true)], outcome: 'pass', icon: 'check' }
+      : { chips: [stateChip('stopped', 'dash', 'Guide not finished', true)], outcome: 'stopped', icon: 'warn' };
   }
   const count = (result: CaseResult | null) => loggedCases.filter((c) => c.result === result).length;
   const [passed, failed, blocked, none] = [count('pass'), count('fail'), count('blocked'), count(null)];
-  const decided = [passed && `${passed} passed`, failed && `${failed} failed`, blocked && `${blocked} blocked`].filter(Boolean);
-  const headline = !decided.length ? 'Stopped early: no result' : [...decided, none && `${none} without a result`].filter(Boolean).join(', ');
-  if (failed) return { headline, outcome: 'fail', icon: 'x' };
-  if (blocked) return { headline, outcome: 'blocked', icon: 'blocked' };
-  if (none) return { headline, outcome: 'stopped', icon: 'warn' };
-  return { headline, outcome: 'pass', icon: 'check' };
+  const chips = countChips(loggedCases.map((c) => c.result));
+  const total = loggedCases.length;
+  if (passed === total) return { chips, outcome: 'pass', icon: 'check' };
+  if (failed === total) return { chips, outcome: 'fail', icon: 'x' };
+  if (blocked === total) return { chips, outcome: 'blocked', icon: 'blocked' };
+  if (none === total) return { chips, outcome: 'stopped', icon: 'warn' };
+  return { chips, outcome: 'mixed', icon: 'film' };
 }
 
 /**
@@ -2251,10 +2305,8 @@ function readableError(message: string): string {
 
 /** A fact in the Done screen's Evidence line; `tone` marks one that needs a look ("2 failed") in words and colour. */
 function fact(text: string, tone: '' | 'bad' | 'warn' = ''): HTMLSpanElement {
-  const span = el('span', `fact${tone ? ` ${tone}` : ''}`);
-  if (tone) span.append(icon('warn'));
-  span.append(text);
-  return span;
+  // Something that went wrong and something to look at are different marks, not only different colours.
+  return tone ? chip(text, tone === 'bad' ? 'error' : 'warn') : el('span', 'fact', text);
 }
 
 /** The Done screen's lines about what was saved: File, Folder, Evidence, Report. */
@@ -2278,7 +2330,7 @@ function renderSaved(result: Extract<SaveResult, { ok: true }>, meta: RecordingM
   } else {
     if (meta) facts.push(fact('Steps as chapters and subtitles'));
     facts.push(fact('Step log'));
-    if (result.clips?.length) facts.push(fact(`${plural(result.clips.length, 'clip')} in the folder of the same name`));
+    if (result.clips?.length) facts.push(fact(`${plural(result.clips.length, 'clip')} (a short video per case and before each Fail)`));
     if (meta) {
       const consoleText = consoleSummary(meta).replace(/^ · /, '');
       if (consoleText) facts.push(fact(`B${consoleText.slice(1)}`, /\d+ error/.test(consoleText) ? 'bad' : /warning|^browser console (?!:)/.test(consoleText) ? 'warn' : ''));
@@ -2286,7 +2338,12 @@ function renderSaved(result: Extract<SaveResult, { ok: true }>, meta: RecordingM
       if (networkText) facts.push(fact(`N${networkText.slice(1)}`, /failed/.test(networkText) ? 'bad' : /could not|^network (?!:)/.test(networkText) ? 'warn' : ''));
     }
   }
-  evidence.append(...facts);
+  // What needs a look first, on its own line; then what else was saved, as plain items.
+  const flagged = el('div', 'facts');
+  flagged.append(...facts.filter((f) => f.classList.contains('chip')));
+  const plain = el('div', 'facts plain');
+  plain.append(...facts.filter((f) => !f.classList.contains('chip')));
+  evidence.append(...[flagged, plain].filter((box) => box.childElementCount));
 
   const report = $<HTMLElement>('done-report');
   report.textContent = '';
@@ -2332,13 +2389,13 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
   $<HTMLButtonElement>('open-report').hidden = true;
   if (result.ok) {
     lastSavedPath = result.path;
-    // The headline is how the run went; that it was saved is the line under it.
     const saved = result.api ? 'API recording saved' : 'Recording saved';
     if (loggedCases.length) {
-      const { headline, outcome, icon: mark } = runOutcome();
-      setDoneMark(outcome, mark);
-      $<HTMLElement>('done-title').textContent = headline;
-      $<HTMLDivElement>('done-sub').textContent = saved;
+      // The headline says it is saved; how the cases went is counted under it, each result in its own chip.
+      const { chips, outcome, icon: mark } = runOutcome();
+      setDoneMark(outcome, outcome === 'mixed' && result.api ? 'api' : mark);
+      $<HTMLElement>('done-title').textContent = saved;
+      $<HTMLDivElement>('done-sub').replaceChildren(...chips);
     } else {
       // A recording left by a crash, saved from the Cases screen: its cases aren't loaded, so there is no outcome to give.
       setDoneMark('saved', 'check');
@@ -2410,13 +2467,24 @@ function renderTestRail(): void {
     box.append(el('div', 'label', `Posting to TestRail ${run}…`));
     return;
   }
+  if (state === 'off') {
+    const now = el('button', 'link', 'Post now');
+    now.type = 'button';
+    now.addEventListener('click', () => void postToTestRail(run));
+    box.append(el('div', 'label', `Not posted to ${run}: ${testrailOutcome.error ?? ''}`));
+    if (!loggedCases.some((c) => c.guide)) box.append(now);
+    return;
+  }
   if (state === 'error') {
-    box.append(el('div', 'label', `TestRail ${run}: not posted`), el('div', 'error', testrailOutcome.error ?? ''));
+    const retry = el('button', 'link', 'Try again');
+    retry.type = 'button';
+    retry.addEventListener('click', () => void postToTestRail(run));
+    box.append(chip(`Not posted to ${run}`, 'error'), el('div', 'error', testrailOutcome.error ?? ''), retry);
     return;
   }
   const cases = testrailOutcome.cases ?? [];
   const posted = cases.filter((c) => c.status === 'posted').length;
-  box.append(el('div', 'label', `TestRail ${run}: ${posted} of ${cases.length} case${cases.length === 1 ? '' : 's'} posted`));
+  box.append(chip(`Posted to ${run}: ${posted} of ${plural(cases.length, 'case')}`, posted === cases.length ? 'ok' : 'warn'));
   const list = el('ul');
   for (const c of cases) {
     const li = el('li', c.status);
@@ -2638,7 +2706,7 @@ function renderHistoryList(): void {
     const outcome = entryOutcome(entry);
     const top = el('div', 'run-top');
     if (entry.kind) top.append(stateChip(entry.kind === 'api' ? 'api' : 'kind', { api: 'api', guide: 'list', tutorial: 'film' }[entry.kind], { api: 'API', guide: 'Guide', tutorial: 'Tutorial' }[entry.kind], true));
-    if (outcome) top.append(stateChip(outcome.state, outcome.icon, outcome.text, true));
+    if (outcome) top.append(...outcomeChips(entry, outcome));
     top.append(el('span', 'when', date ? formatTime(date) : ''));
     const cases = el('div', 'run-cases');
     if (entry.kind === 'guide' || entry.kind === 'tutorial') cases.append(entry.cases[0]?.title ?? '');
@@ -2672,11 +2740,17 @@ function entryOutcome(entry: HistoryEntry): { state: string; icon: string; text:
   const one = entry.cases.length === 1;
   const text = one
     ? (failed ? 'Failed' : blocked ? 'Blocked' : passed ? 'Passed' : 'No result')
-    : [failed && `${failed} failed`, blocked && `${blocked} blocked`, passed && `${passed} passed`, none && `${none} without a result`].filter(Boolean).join(', ') || 'No result';
+    : countsInWords(entry.cases.map((c) => c.result)) || 'No result';
   if (failed) return { state: 'fail', icon: 'x', text };
   if (blocked) return { state: 'blocked', icon: 'blocked', text };
   if (none) return { state: 'stopped', icon: 'dash', text };
   return { state: 'pass', icon: 'check', text };
+}
+
+/** A History entry's verdict as chips: one for a single case, a count per result for several (a mixed run is not all red). */
+function outcomeChips(entry: HistoryEntry, outcome: { state: string; icon: string; text: string }): HTMLSpanElement[] {
+  if (entry.kind === 'guide' || entry.cases.length < 2) return [stateChip(outcome.state, outcome.icon, outcome.text, true)];
+  return countChips(entry.cases.map((c) => c.result));
 }
 
 /** The file a History entry is known by: its video, or for an API recording (no video) its step log. */
@@ -2695,10 +2769,12 @@ function selectRun(entry: HistoryEntry): void {
   const head = $<HTMLDivElement>('hr-outcome');
   head.textContent = '';
   const kindName = entry.kind ? { api: 'API recording', guide: 'Guide', tutorial: 'Tutorial' }[entry.kind] : '';
-  if (outcome) head.append(stateChip(outcome.state, outcome.icon, outcome.text));
-  if (kindName) head.append(stateChip(api ? 'api' : 'kind', { api: 'api', guide: 'list', tutorial: 'film' }[entry.kind as 'api'], kindName));
-  $<HTMLDivElement>('hr-where').textContent = `${entry.subject} / ${entry.config}`;
-  $<HTMLDivElement>('hr-file').textContent = recordingName(entry);
+  // The header: what it is ("subject / config") with the verdict once, and one line of facts. The file name is in
+  // Copy path's tooltip, not here.
+  head.append(el('span', 'hr-title', `${entry.subject} / ${entry.config}`));
+  if (outcome) head.append(...outcomeChips(entry, outcome));
+  if (kindName) head.append(stateChip(api ? 'api' : 'kind', { api: 'api', guide: 'list', tutorial: 'film' }[entry.kind as 'api'], kindName, true));
+  $<HTMLButtonElement>('hr-copy').title = recordingName(entry);
   const when = entry.startedAt ? formatWhen(new Date(entry.startedAt)) : '';
   $<HTMLDivElement>('hr-meta').textContent = [when, entry.duration, entry.videoExists ? formatBytes(entry.bytes) : ''].filter(Boolean).join(' · ');
 
@@ -2739,7 +2815,7 @@ function plural(n: number, word: string): string {
 function chip(text: string, kind: 'error' | 'warn' | 'ok' | 'muted' | 'note' | '' = ''): HTMLSpanElement {
   const node = el('span', `chip${kind ? ` ${kind}` : ''}`);
   // The mark says it without the colour.
-  const mark = { error: 'x', warn: 'warn', ok: 'check', note: 'note' }[kind as 'error'];
+  const mark = { error: 'error', warn: 'warn', ok: 'check', note: 'note' }[kind as 'error'];
   if (mark) node.append(icon(mark));
   node.append(text);
   return node;
@@ -2767,15 +2843,22 @@ function renderEvidence(entry: HistoryEntry, requests: HistoryRequest[] | null):
       ? chip(`Calls: ${plural(total, 'call')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok')
       : chip(`Network: ${plural(total, 'request')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok'));
     const show = el('button', 'link', 'Show .har');
+    show.title = 'The .har file lists every request the page made. Browsers\' developer tools can open it.';
     show.type = 'button';
     show.addEventListener('click', () => entry.har && void window.recorder.reveal(entry.har));
     box.append(show);
   }
   const actions = steps.reduce((n, s) => n + (s.actions?.length ?? 0), 0);
-  if (actions) box.append(chip(plural(actions, 'click / typing'), ''));
+  if (actions) box.append(chip(`${actions} ${actions === 1 ? 'click or typing' : 'clicks and typing'}`, 'muted'));
   const notes = steps.reduce((n, s) => n + (s.notes?.length ?? 0), 0);
   if (notes) box.append(chip(plural(notes, 'note'), 'note'));
-  if (entry.clips.length) box.append(chip(plural(entry.clips.length, 'clip'), ''));
+  if (entry.clips.length) {
+    // The clips are listed under the steps: this jumps there.
+    const clips = el('button', 'link', plural(entry.clips.length, 'clip'));
+    clips.type = 'button';
+    clips.addEventListener('click', () => $<HTMLDivElement>('hr-clips-box').scrollIntoView({ block: 'nearest' }));
+    box.append(clips);
+  }
   box.hidden = !box.childElementCount;
 }
 
@@ -2788,9 +2871,10 @@ function renderClips(entry: HistoryEntry): void {
     button.type = 'button';
     button.title = clip.file;
     button.append(
+      icon('play'),
       el('b', '', clip.case),
-      el('span', '', clip.kind === 'failure' ? 'before Fail' : 'case'),
-      el('span', 'hint', `${clip.from} → ${clip.to}`),
+      el('span', '', clip.kind === 'failure' ? 'before Fail' : 'whole case'),
+      el('span', 'hint', `${clip.from} to ${clip.to}`),
     );
     button.addEventListener('click', () => playClip(entry, clip));
     list.appendChild(button);
@@ -2884,6 +2968,24 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
     mark.append(icon('x'), 'Failed here');
     return mark;
   };
+  // Where a failed case's errors begin, when that is before the step it was failed on (the report says the same).
+  const causeOf = new Map<HistoryStep, HistoryStep>();
+  for (const c of entry.cases) {
+    if (c.result !== 'fail' || !c.steps.length) continue;
+    const first = c.steps.find((step, si) => {
+      const key = `${entry.cases.indexOf(c)}:${si}`;
+      return (step.console ?? []).some((e) => e.level === 'error') || (byRow.get(key) ?? []).some((r) => r.failed) || (step.exchanges ?? []).some((x) => callFailed(x));
+    });
+    const at = c.steps[c.steps.length - 1];
+    if (first && first !== at) causeOf.set(at, first);
+  }
+  const cause = (step: HistoryStep) => {
+    const first = causeOf.get(step);
+    if (!first) return null;
+    const line = el('div', 'hr-cause');
+    line.append(icon('warn'), `${entry.kind === 'api' ? 'Failed calls' : 'Errors'} start earlier, in `, el('b', '', first.step), ` ${first.text}. Look there first.`);
+    return line;
+  };
   let lastCase: HistoryEntry['cases'][number] | null = null;
   for (const { c, step, key, seconds } of rows) {
     if (c !== lastCase) {
@@ -2899,6 +3001,8 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
       line.append(el('span', 'at', step.at), el('span', 'pos', step.step), el('span', '', step.text));
       if (failedAt.has(step)) line.append(flag());
       steps.appendChild(line);
+      const why = cause(step);
+      if (why) steps.appendChild(why);
     } else {
       const row = el('button', `hr-step${failedAt.has(step) ? ' failed-here' : ''}`);
       row.type = 'button';
@@ -2906,6 +3010,8 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
       if (failedAt.has(step)) row.append(flag());
       row.addEventListener('click', () => jumpTo(entry, seconds));
       steps.appendChild(row);
+      const why = cause(step);
+      if (why) steps.appendChild(why);
       runMarks.push({ seconds, el: row });
     }
 
@@ -2941,7 +3047,7 @@ function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryReq
     errors && plural(errors, 'error'),
     warnings && plural(warnings, 'warning'),
     requests.length && (failed.length ? `${failed.length} of ${plural(requests.length, 'request')} failed` : plural(requests.length, 'request')),
-    actions.length && plural(actions.length, 'click / typing'),
+    actions.length && `${actions.length} ${actions.length === 1 ? 'click or typing' : 'clicks and typing'}`,
     notes.length && plural(notes.length, 'note'),
     logs && plural(logs, 'log'),
   ].filter(Boolean) as string[];
@@ -2961,11 +3067,19 @@ function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryReq
     ...actions.map((a) => ({ seconds: parseAt(a.at), at: a.at, kind: 'action', text: actionText(a) })),
     ...notes.map((n) => ({ seconds: parseAt(n.at), at: n.at, kind: 'note', text: `Note · ${n.text}` })),
   ].sort((a, b) => a.seconds - b.seconds);
+  let lastAt = '';
   for (const item of items) {
     const li = el('li', item.kind);
     const at = el('button', 'at link', item.at);
     at.type = 'button';
     at.addEventListener('click', () => jumpTo(entry, item.seconds));
+    // What happened at the same moment reads as one group: the time is shown on its first line only.
+    if (item.at === lastAt) {
+      li.classList.add('same');
+      at.setAttribute('aria-label', item.at);
+      at.textContent = '';
+    }
+    lastAt = item.at;
     li.append(at, el('span', 'text', item.text));
     if (item.detail) li.title = item.detail;
     list.appendChild(li);
@@ -3037,7 +3151,8 @@ function fitPlayer(): void {
   if (!video.videoWidth || !room) return;
   const ratio = video.videoWidth / video.videoHeight;
   // As wide as the pane, unless that makes the picture taller than about half the window.
-  const pictureHeight = Math.min(room / ratio, Math.max(160, window.innerHeight * 0.48));
+  // (about a third: the actions and the first steps stay in view under it)
+  const pictureHeight = Math.min(room / ratio, Math.max(160, window.innerHeight * 0.3));
   video.style.width = `${Math.round(pictureHeight * ratio)}px`;
   video.style.height = `${Math.round(pictureHeight + PLAYER_CONTROLS_PX)}px`;
 }
@@ -3200,6 +3315,7 @@ async function queueForRemote(feature: GherkinFeature, args: Record<string, unkn
   if (typeof args.config === 'string') $<HTMLInputElement>('out-config').value = args.config;
   // Posting to TestRail only when the caller asks: a remote run never inherits a run typed in the UI.
   $<HTMLInputElement>('out-run').value = typeof args.run === 'string' ? args.run : '';
+  $<HTMLInputElement>('out-post').checked = true;
 }
 
 /** rasto_record { api: true }: no window or tab, it starts at once. */
@@ -3387,19 +3503,16 @@ async function openSettings(section = 'set-hotkeys'): Promise<void> {
   showRumoInfo(await window.recorder.getRumo());
   const dialog = $<HTMLDialogElement>('settings');
   if (!dialog.open) dialog.showModal();
-  showSettingsSection(section, false);
+  showSettingsSection(section);
 }
 
 /** Scrolls Settings to a section and marks it in the list on the left. */
-function showSettingsSection(id: string, smooth = true): void {
+/** Settings shows one section at a time: the one named in the list on the left, which is marked there. */
+function showSettingsSection(id: string): void {
   const body = $<HTMLDivElement>('settings-body');
-  const target = document.getElementById(id);
-  if (!target) return;
-  body.scrollTo({ top: target.offsetTop - body.offsetTop, behavior: smooth ? 'smooth' : 'instant' });
-  markSettingsSection(id);
-}
-
-function markSettingsSection(id: string): void {
+  if (!document.getElementById(id)) return;
+  body.querySelectorAll<HTMLElement>(':scope > section').forEach((section) => (section.hidden = section.id !== id));
+  body.scrollTop = 0;
   document.querySelectorAll<HTMLButtonElement>('.settings-nav button').forEach((b) => {
     if (b.dataset.section === id) b.setAttribute('aria-current', 'true');
     else b.removeAttribute('aria-current');
@@ -3408,14 +3521,6 @@ function markSettingsSection(id: string): void {
 
 document.querySelectorAll<HTMLButtonElement>('.settings-nav button').forEach((b) =>
   b.addEventListener('click', () => showSettingsSection(b.dataset.section ?? '')));
-// The list follows the scroll: the section at the top of what is shown is the current one.
-$<HTMLDivElement>('settings-body').addEventListener('scroll', (event) => {
-  const body = event.currentTarget as HTMLDivElement;
-  const sections = [...body.querySelectorAll<HTMLElement>('section')];
-  const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
-  const current = atEnd ? sections[sections.length - 1] : [...sections].reverse().find((s) => s.offsetTop - body.offsetTop <= body.scrollTop + 24) ?? sections[0];
-  if (current) markSettingsSection(current.id);
-});
 
 document.addEventListener('keydown', async (event) => {
   if (!capturingAction || !settings) return;
@@ -3520,7 +3625,12 @@ $<HTMLButtonElement>('copy-chrome').addEventListener('click', async () => {
   await window.recorder.copyText($<HTMLElement>('chrome-command').textContent ?? '');
   setStatus('Command copied.', 'ok');
 });
-$<HTMLInputElement>('out-run').addEventListener('input', renderRunState);
+$<HTMLInputElement>('out-run').addEventListener('input', () => {
+  // A new run starts with posting on: turning it off is said for one run, not remembered for the next.
+  $<HTMLInputElement>('out-post').checked = true;
+  renderRunState();
+});
+$<HTMLInputElement>('out-post').addEventListener('change', renderRunState);
 $<HTMLSelectElement>('scenario-select').addEventListener('change', (event) => {
   scenarioIndex = Number((event.target as HTMLSelectElement).value);
   rowIndex = 0;
