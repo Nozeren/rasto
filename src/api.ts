@@ -73,7 +73,7 @@ export function summarize(exchange: Exchange, place: Pick<ExchangePlace, 'index'
 // ---------------------------------------------------------------------------------------------------------------------
 // Checking what callers send
 
-function httpUrl(value: unknown, name: string): string {
+function httpUrl(value: unknown, name: string, userinfo = true): string {
   const url = String(value ?? '');
   if (!url) throw new Error(`${name} is required`);
   if (url.length > MAX_URL_LENGTH) throw new Error(`${name} is longer than ${MAX_URL_LENGTH} characters`);
@@ -84,6 +84,7 @@ function httpUrl(value: unknown, name: string): string {
     throw new Error(`${name} is not a valid URL: ${url.slice(0, 200)}`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error(`${name} must be http or https, not ${parsed.protocol.replace(/:$/, '')}`);
+  if (!userinfo && (parsed.username || parsed.password)) throw new Error(`${name} has a user and password in it: send them in an Authorization header instead (it is masked in what is stored)`);
   return url;
 }
 
@@ -132,7 +133,7 @@ export interface RequestInput {
 
 /** rasto_request's input: method, url, headers?, body? (text) or json?, timeoutMs? (default 30 s, at most 120 s). */
 export function checkRequest(input: Record<string, unknown>): RequestInput {
-  const url = httpUrl(input.url, 'url');
+  const url = httpUrl(input.url, 'url', false);
   const verb = method(input.method);
   const list = headers(input.headers, 'headers');
   if (input.body !== undefined && input.json !== undefined) throw new Error('give body (text) or json, not both');
@@ -161,7 +162,7 @@ export function checkExchange(input: Record<string, unknown>): Exchange {
   const request = input.request as Record<string, unknown> | undefined;
   if (!request || typeof request !== 'object') throw new Error('request { method, url, headers?, body? } is required');
   const response = input.response as Record<string, unknown> | undefined | null;
-  const error = input.error === undefined || input.error === null || input.error === '' ? undefined : String(input.error).slice(0, 1000);
+  const error = input.error === undefined || input.error === null || input.error === '' ? undefined : String(input.error);
   if (!response && !error) throw new Error('give response { status, headers?, body? }, or error when there was none');
   const text = (value: unknown, name: string) => {
     if (value === undefined || value === null) return undefined;
@@ -179,7 +180,8 @@ export function checkExchange(input: Record<string, unknown>): Exchange {
       status,
       statusText: String(response.statusText ?? response.reason ?? '').slice(0, 200),
       headers: headers(response.headers, 'response.headers'),
-      ...(body !== undefined ? cut(body) : {}),
+      // Cut after redaction (redactExchange): a cut JSON body would no longer parse.
+      ...(body !== undefined ? { body } : {}),
       bodySize: body !== undefined ? Buffer.byteLength(body) : 0,
     };
   }
@@ -194,7 +196,7 @@ export function checkExchange(input: Record<string, unknown>): Exchange {
       method: method(request.method),
       url: httpUrl(request.url, 'request.url'),
       headers: headers(request.headers, 'request.headers'),
-      ...(requestBody !== undefined ? cut(requestBody) : {}),
+      ...(requestBody !== undefined ? { body: requestBody } : {}),
     },
     response: stored,
     ...(error ? { error } : {}),
@@ -232,6 +234,8 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, max: number):
 function networkError(error: unknown, timeoutMs: number): string {
   const e = error as Error & { cause?: Error & { code?: string } };
   if (e.name === 'TimeoutError' || e.name === 'AbortError') return `timed out after ${timeoutMs} ms`;
+  // fetch refuses the ports browsers block (9, 25, 6000…), before connecting.
+  if (e.cause?.message === 'bad port') return 'bad port: fetch refuses this port (one browsers block, like 9, 25 or 6000)';
   const cause = e.cause;
   if (cause?.message) return cause.code && !cause.message.includes(cause.code) ? `${cause.code}: ${cause.message}` : cause.message;
   return e.message || 'the request failed';
@@ -333,25 +337,30 @@ export function redactErrorText(text: string, keepSecrets: boolean): string {
 
 const typeOf = (list: Header[]) => list.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';
 
-/** The exchange as it may be stored: the .har rules (credential headers, secret-looking names in URLs and bodies). */
+/**
+ * The exchange as it may be stored: the .har rules (credential headers, user and password in URLs, secret-looking
+ * names in URLs, bodies and error text), then bodies cut at STORED_BODY_MAX (after, so JSON still parses when masked).
+ */
 export function redactExchange(exchange: Exchange, keepSecrets: boolean): Exchange {
-  const error = exchange.error !== undefined ? { error: redactErrorText(exchange.error, keepSecrets) } : {};
-  if (keepSecrets) return { ...exchange, ...error };
   const { request, response } = exchange;
+  const body = (text: string, type: string, before?: boolean) => {
+    const kept = cut(keepSecrets ? text : redactBody(text, type));
+    return { body: kept.body, ...(kept.bodyTruncated || before ? { bodyTruncated: true } : {}) };
+  };
   return {
     ...exchange,
-    ...error,
+    ...(exchange.error !== undefined ? { error: redactErrorText(exchange.error, keepSecrets) } : {}),
     request: {
       ...request,
-      url: redactUrl(request.url),
-      headers: redactHeaders(request.headers, false),
-      ...(request.body !== undefined ? { body: redactBody(request.body, typeOf(request.headers)) } : {}),
+      url: keepSecrets ? request.url : redactUrl(request.url),
+      headers: redactHeaders(request.headers, keepSecrets),
+      ...(request.body !== undefined ? body(request.body, typeOf(request.headers), request.bodyTruncated) : {}),
     },
     response: response
       ? {
           ...response,
-          headers: redactHeaders(response.headers, false),
-          ...(response.body !== undefined && !response.encoding ? { body: redactBody(response.body, typeOf(response.headers)) } : {}),
+          headers: redactHeaders(response.headers, keepSecrets),
+          ...(response.body !== undefined && !response.encoding ? body(response.body, typeOf(response.headers), response.bodyTruncated) : {}),
         }
       : null,
   };

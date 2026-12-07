@@ -2212,7 +2212,7 @@ function selectRun(entry: HistoryEntry): void {
   else video.removeAttribute('src');
   $<HTMLButtonElement>('hr-show').disabled = !entry.videoExists && !api;
   $<HTMLButtonElement>('hr-report').disabled = !entry.videoExists && !api;
-  $<HTMLDivElement>('hr-steps-label').textContent = api ? 'Steps and their calls' : 'Steps (click to jump)';
+  $<HTMLDivElement>('hr-steps-label').textContent = api ? 'Steps and their calls (headers and bodies in the report)' : 'Steps (click to jump)';
   // A guide's steps come from its .md file, not from TestRail; a tutorial from its script.
   $<HTMLButtonElement>('hr-load').hidden = entry.kind === 'guide' || entry.kind === 'tutorial';
 
@@ -2487,7 +2487,6 @@ function apiStepExtras(step: HistoryStep): HTMLDetailsElement | null {
     li.append(el('span', 'at static', item.at), el('span', 'text', item.text));
     list.appendChild(li);
   }
-  list.appendChild(el('li', 'muted', 'Headers and bodies (secrets masked) are in the report and the .har.'));
   details.appendChild(list);
   return details;
 }

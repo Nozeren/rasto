@@ -451,6 +451,7 @@ main { grid-row: 3; }
 @media (prefers-color-scheme: dark) { .pill[data-result="api"] { color: #c4b5fd; } }
 .hr-step.static { cursor: default; }
 .hr-step.static:hover { background: none; }
+.hr-step.static .at { color: var(--muted); }
 .hr-extras li.call .text { overflow-wrap: anywhere; }
 .hr-extras .at.static { color: var(--muted); }
 .pill[data-result="tutorial"] { background: rgba(59, 130, 246, 0.15); color: var(--accent); }

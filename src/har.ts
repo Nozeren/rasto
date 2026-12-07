@@ -4,8 +4,9 @@
  * `_step` (and `_paused` when it happened while paused, so it isn't in the video).
  *
  * Unless ⚙ Settings → "Keep secrets" is on, secrets are replaced with REDACTED: credential headers (Cookie,
- * Set-Cookie, Authorization, API keys, CSRF tokens) and, in URLs, form bodies and JSON bodies, any value whose name
- * looks like a password, token, secret, API key or session.
+ * Set-Cookie, Authorization, and any header whose name looks like a key, token or session), the user and password of
+ * a URL, and, in URLs, form bodies and JSON bodies, any value whose name looks like a password, token, secret, API key
+ * or session. A JSON body that doesn't parse (cut short, say) is masked by pattern rather than kept as it is.
  */
 import type { RawRequest } from './capture';
 import { formatTime, LoggedCase } from './output';
@@ -38,6 +39,11 @@ export function redactUrl(url: string): string {
     const relative = !/^[a-z][a-z0-9+.-]*:/i.test(url);
     const parsed = new URL(url, 'http://relative.invalid');
     let changed = false;
+    if (parsed.username || parsed.password) {
+      parsed.username = REDACTED;
+      parsed.password = parsed.password ? REDACTED : '';
+      changed = true;
+    }
     for (const name of [...new Set(parsed.searchParams.keys())]) {
       if (!isSecretName(name)) continue;
       parsed.searchParams.set(name, REDACTED);
@@ -75,14 +81,23 @@ export function redactBody(text: string, mimeType: string): string {
     }
     return changed ? params.toString() : text;
   }
-  if (/json/i.test(mimeType)) {
+  if (/json/i.test(mimeType) || /^\s*[[{]/.test(text)) {
     try {
       return JSON.stringify(redactJson(JSON.parse(text)));
     } catch {
-      return text;
+      return redactJsonText(text);
     }
   }
   return text;
+}
+
+/**
+ * JSON that doesn't parse (cut short, or not quite JSON): every `"name": value` whose name looks secret has its value
+ * (a string, or anything up to the next , } ] or line end) replaced, so a broken body never goes out as it was.
+ */
+export function redactJsonText(text: string): string {
+  return text.replace(/("((?:[^"\\]|\\.)*)"\s*:\s*)("(?:[^"\\]|\\.)*"?|[^,{}[\]\s]+)/g, (whole, head: string, name: string) =>
+    isSecretName(name) ? `${head}"${REDACTED}"` : whole);
 }
 
 export function headerList(headers: Record<string, string>, keepSecrets: boolean): { name: string; value: string }[] {
@@ -91,7 +106,7 @@ export function headerList(headers: Record<string, string>, keepSecrets: boolean
     String(value).split('\n').map((line) => {
       const key = name.toLowerCase();
       if (keepSecrets) return { name, value: line };
-      if (SECRET_HEADERS.has(key)) return { name, value: REDACTED };
+      if (SECRET_HEADERS.has(key) || isSecretName(key)) return { name, value: REDACTED };
       return { name, value: URL_HEADERS.has(key) ? redactUrl(line) : line };
     }),
   );

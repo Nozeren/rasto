@@ -879,7 +879,7 @@ async function remoteRequest(body: Record<string, unknown>): Promise<unknown> {
     const { exchange, answer } = await perform(checkRequest(body));
     const logged = await logExchange(exchange);
     const where = logged.ok ? { logged: logged.logged } : { logged: null, warning: logged.error };
-    if (answer.error) return { ok: false, error: `No response: ${answer.error}`, ...answer, ...where };
+    if (answer.error) return { ...answer, ok: false, error: `No response: ${answer.error}`, ...where };
     return { ok: true, ...answer, failed: answer.status >= 400, ...where };
   } catch (error) {
     return failure(error);
