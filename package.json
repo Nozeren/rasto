@@ -1,7 +1,7 @@
 {
   "name": "rasto",
   "productName": "Rasto",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Rasto: record manual test runs with the current Gherkin step burned into the video.",
   "private": true,
   "license": "MIT",
