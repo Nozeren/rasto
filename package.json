@@ -6,6 +6,11 @@
   "private": true,
   "license": "MIT",
   "main": "dist/main.js",
+  "bin": {
+    "rasto": "bin/rasto.js",
+    "rasto-remote": "bin/rasto-remote.js",
+    "rasto-mcp": "bin/rasto-mcp.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && electron .",
@@ -47,6 +52,7 @@
       "dist/**/*",
       "!dist/**/*.map",
       "static/**/*",
+      "bin/config-keys.js",
       "package.json"
     ],
     "asarUnpack": [

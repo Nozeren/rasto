@@ -1,27 +1,11 @@
 /**
- * Client for Rasto's remote control (src/remote.ts), shared by the CLI (rasto-remote.js) and the MCP server
- * (rasto-mcp.js). Reads the port and token that Rasto writes to remote.json while ⚙ Settings → Recording → Remote control is on.
+ * Client for Rasto's remote control (src/remote.ts), shared by the CLI (rasto.js) and the MCP server (rasto-mcp.js).
+ * Reads the port and token Rasto writes to remote.json, and starts Rasto first when it isn't running (launcher.js;
+ * RASTO_NO_AUTOSTART=1 turns that off), so nobody has to open the app.
  */
 const fs = require('fs');
-const http = require('http');
-const os = require('os');
 const path = require('path');
-
-/** Rasto's user-data folder, as Electron names it (app data folder + product name); RASTO_USER_DATA overrides it. */
-function userDataFolder() {
-  if (process.env.RASTO_USER_DATA) return process.env.RASTO_USER_DATA;
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Rasto');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Rasto');
-  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'), 'Rasto');
-}
-
-function readConnection() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(userDataFolder(), 'remote.json'), 'utf-8'));
-  } catch {
-    throw new Error('Rasto is not reachable: open Rasto and turn on ⚙ Settings → Recording → Remote control.');
-  }
-}
+const launcher = require('./launcher');
 
 const absolute = (file) => (file ? path.resolve(file) : file);
 
@@ -31,37 +15,45 @@ function maybePath(value) {
   return fs.existsSync(value) ? path.resolve(value) : value;
 }
 
-/** Sends one request to the running Rasto and resolves with its JSON answer. */
-function request(method, route, body) {
-  const { port, token } = readConnection();
-  const payload = body === undefined ? '' : JSON.stringify(body);
+/** Sends one request to Rasto (started first if needed) and resolves with its JSON answer. */
+async function request(method, route, body) {
+  const connection = await launcher.ensure();
+  return launcher.call(connection, method, route, body);
+}
 
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: '127.0.0.1', port, method, path: route, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } },
-      (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(data));
-          } catch {
-            reject(new Error(`Unexpected answer from Rasto (HTTP ${res.statusCode})`));
-          }
-        });
-      },
-    );
-    req.on('error', () => reject(new Error('Rasto is not reachable: is it still running with remote control on?')));
-    req.end(payload);
-  });
+/** Like request, but never starts Rasto: null when it isn't running. */
+async function requestIfRunning(method, route, body) {
+  const now = await launcher.running();
+  return now ? launcher.call(now.connection, method, route, body) : null;
 }
 
 module.exports = {
-  status: () => request('GET', '/status'),
+  /** Not started by asking: { ok, running: false } when Rasto isn't running. */
+  status: async () => {
+    const answer = await requestIfRunning('GET', '/status');
+    if (!answer) {
+      const pid = launcher.lockHolder();
+      if (pid) return { ok: true, running: true, remote: false, pid, hint: 'Rasto runs without remote control: rasto start turns it on for this session' };
+      return { ok: true, running: false, userData: launcher.userDataFolder() };
+    }
+    return { running: true, ...answer };
+  },
+  ping: () => requestIfRunning('GET', '/ping'),
+  show: () => request('POST', '/show'),
+  quit: (force) => requestIfRunning('POST', '/quit', { force: !!force }),
+  doctor: () => request('GET', '/doctor'),
+  config: (body) => request('POST', '/config', body),
+  configTest: (service) => request('POST', '/config/test', { service }),
+  unsaved: () => request('GET', '/unsaved'),
+  unsavedSave: (id) => request('POST', '/unsaved/save', { id }),
+  unsavedDiscard: (id) => request('POST', '/unsaved/discard', { id }),
+  retrySave: () => request('POST', '/retry-save'),
+  postTestRail: (run) => request('POST', '/post/testrail', { run }),
+  postRumo: (recording) => request('POST', '/post/rumo', { recording: recording && maybePath(recording) }),
   windows: () => request('GET', '/windows'),
   tabs: () => request('GET', '/tabs'),
-  record: ({ feature, steps, api, window, tab, subject, config, run }) =>
-    request('POST', '/record', { feature: feature ? path.resolve(feature) : undefined, steps, api, window, tab, subject, config, run }),
+  record: ({ feature, steps, testrail, api, window, tab, subject, config, run, hud }) =>
+    request('POST', '/record', { feature: feature ? path.resolve(feature) : undefined, steps, testrail, api, window, tab, subject, config, run, hud }),
   request: ({ method, url, headers, body, json, timeoutMs, expect }) => request('POST', '/request', { method, url, headers, body, json, timeoutMs, expect }),
   exchange: (exchange) => request('POST', '/exchange', exchange),
   control: (action) => request('POST', '/control', { action }),

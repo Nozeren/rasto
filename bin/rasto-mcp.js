@@ -2,11 +2,14 @@
 /**
  * MCP server (stdio) for Rasto's remote control, so an agent can record a run the way a person does with the hotkeys.
  * No dependencies: it speaks the few JSON-RPC messages a tools-only server needs (initialize, tools/list, tools/call).
+ * Rasto starts by itself (hidden) when a tool needs it and it isn't running (launcher.js); RASTO_NO_AUTOSTART=1 turns
+ * that off.
  *
  *   claude mcp add rasto -- node path/to/rasto/bin/rasto-mcp.js
  */
 const readline = require('readline');
 const rasto = require('./remote-client');
+const configKeys = require('./config-keys');
 
 const TOOLS = [
   {
@@ -38,6 +41,8 @@ const TOOLS = [
         api: { type: 'boolean', description: 'An API recording (no video, no window or tab): send its requests with rasto_request' },
         window: { type: 'string', description: 'Part of the window or screen title to record, e.g. "Chromium"' },
         tab: { type: 'string', description: 'Instead of window: part of a browser tab title or URL (see rasto_tabs), e.g. "localhost:3000"' },
+        testrail: { type: 'string', description: 'Instead of feature / steps: TestRail cases ("C101,C102") or a run ("R100": all its tests, results posted back to it unless run says otherwise)' },
+        hud: { type: 'boolean', description: 'false: no HUD and no countdown for a window / screen recording (unattended runs; default true: the person being recorded sees it)' },
         subject: { type: 'string', description: 'Output subject folder (optional, defaults to the last one used)' },
         config: { type: 'string', description: 'Output config folder (optional, defaults to the last one used)' },
         run: { type: 'string', description: 'TestRail run (e.g. "R100") to post each case\'s result to once saved, with its clip, step log and .har attached (optional)' },
@@ -123,9 +128,11 @@ const TOOLS = [
   {
     name: 'rasto_status',
     description:
-      'Rasto state: view, kind (guide or cases), recording / paused / compressing, card (the guide card on screen, ' +
+      'Rasto state (it does not start Rasto: { running: false } when it isn\'t running; any other tool starts it): view, kind (guide or cases), recording / paused / compressing, card (the guide card on screen, ' +
       'or null), current case and step, results, the saved file (plus its chapters .md for a guide), and testrail: how ' +
-      'posting to the run went (state posting / done / error, per case). Wait for testrail.state to leave "posting".',
+      'posting to the run went (state posting / done / error, per case). Wait for testrail.state to leave "posting". ' +
+      'lastSave is what the Done screen shows (ok, path, report; or error, and how to retry), error the last error ' +
+      'message: nobody may be looking at the window.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -242,7 +249,66 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'rasto_config',
+    description:
+      'Reads or changes Rasto\'s settings without its window: no arguments lists them, { key } reads one, { key, value } ' +
+      'sets one (it applies at once). Keys: ' + Object.entries(configKeys.KEYS).filter(([, spec]) => !spec.secret).map(([key, spec]) => `${key} (${spec.doc})`).join('; ') +
+      '. Secrets (testrail.key, rumo.token) show only as set / not set and cannot be set here: ask the person to run ' +
+      '`rasto config set testrail.key -` in a terminal.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', enum: Object.keys(configKeys.KEYS) },
+        value: { description: 'The new value (true / false, a number, or text)', oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] },
+      },
+    },
+  },
+  {
+    name: 'rasto_post',
+    description:
+      'After a recording is saved, what the Done screen offers: to "testrail" posts the recording just saved to a ' +
+      'TestRail run (results, clips, step log, .har), to "rumo" sends a recording (default: the one just saved; or an ' +
+      'id from rasto_recordings) to Rumo as a run. Answers how each case went.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        to: { type: 'string', enum: ['testrail', 'rumo'] },
+        run: { type: 'string', description: 'TestRail run, e.g. "R100" (to: testrail)' },
+        recording: { type: 'string', description: 'A recording id or path (to: rumo; default the one just saved)' },
+      },
+      required: ['to'],
+    },
+  },
+  {
+    name: 'rasto_unsaved',
+    description:
+      'Recordings that did not finish saving (Rasto crashed, the disk was full). action list (default) lists them; ' +
+      'save { id } saves one where it was going; discard { id } deletes it; retry tries the last failed save again ' +
+      '(rasto_status lastSave says when one failed).',
+    inputSchema: {
+      type: 'object',
+      properties: { action: { type: 'string', enum: ['list', 'save', 'discard', 'retry'] }, id: { type: 'string' } },
+    },
+  },
 ];
+
+/** rasto_config: anything but setting a secret (credentials are the person's to give, in a terminal). */
+function configTool(args) {
+  if (args.key !== undefined && args.value !== undefined && configKeys.isSecret(args.key)) {
+    return { ok: false, error: `${args.key} is a secret: agents can't set it. Ask the person to run, in a terminal: rasto config set ${args.key} -` };
+  }
+  if (args.key !== undefined && !configKeys.KEYS[args.key]) return { ok: false, error: `Unknown setting "${args.key}"` };
+  return rasto.config(args.key === undefined ? {} : args.value === undefined ? { key: args.key } : { key: args.key, value: args.value });
+}
+
+function unsavedTool(args) {
+  const action = args.action || 'list';
+  if (action === 'list') return rasto.unsaved();
+  if (action === 'retry') return rasto.retrySave();
+  if (!args.id) return { ok: false, error: `${action} needs the id from rasto_unsaved` };
+  return action === 'save' ? rasto.unsavedSave(args.id) : action === 'discard' ? rasto.unsavedDiscard(args.id) : { ok: false, error: `Unknown action ${action}` };
+}
 
 const CALLS = {
   rasto_windows: () => rasto.windows(),
@@ -261,6 +327,9 @@ const CALLS = {
   rasto_frames: (args) => rasto.frames(args),
   rasto_recordings: (args) => rasto.recordings(args),
   rasto_evidence: (args) => rasto.evidence(args),
+  rasto_config: configTool,
+  rasto_post: (args) => (args.to === 'testrail' ? (args.run ? rasto.postTestRail(args.run) : { ok: false, error: 'run is required for TestRail' }) : rasto.postRumo(args.recording)),
+  rasto_unsaved: unsavedTool,
 };
 
 function send(message) {

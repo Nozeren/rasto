@@ -4,15 +4,17 @@
  *
  *   integration.js skill                         lists the skills
  *   integration.js skill tutorials|testing       prints that skill's SKILL.md
+ *   integration.js integration install cli       puts a `rasto` launcher on the PATH (~/.local/bin, or
+ *                                                %LOCALAPPDATA%\Rasto\bin on Windows) that runs bin/rasto.js
  *   integration.js integration install claude    registers the MCP server with Claude Code (user scope) and
- *                                                copies the skills into ~/.claude/skills/rasto-*
+ *                                                copies the skills into ~/.claude/skills/rasto-*; offers the cli
  *   integration.js integration status            what is installed, and whether it is current
- *   integration.js integration uninstall claude  undoes install
+ *   integration.js integration uninstall claude|cli  undoes install
  *   integration.js integration sync-plugin [--check]
  *                                                (development) copies skills/ and the MCP server into plugin/;
  *                                                --check only reports, and exits 1 when plugin/ is out of date
  *
- * rasto-remote.js dispatches its `skill` and `integration` commands here: `require('./integration').main(args)`
+ * rasto.js dispatches its `skill` and `integration` commands here: `require('./integration').main(args)`
  * returns the exit code. Every command prints what it did; running install twice changes nothing the second time.
  */
 const { spawnSync } = require('child_process');
@@ -25,17 +27,19 @@ const SKILLS = path.join(ROOT, 'skills');
 const PLUGIN = path.join(ROOT, 'plugin');
 const MCP_SERVER = path.join(ROOT, 'bin', 'rasto-mcp.js');
 /** Files the MCP server needs at run time; the plugin carries copies, since an installed plugin is copied alone. */
-const SERVER_FILES = ['rasto-mcp.js', 'remote-client.js'];
+const SERVER_FILES = ['rasto-mcp.js', 'remote-client.js', 'launcher.js', 'config-keys.js'];
+const CLI = path.join(ROOT, 'bin', 'rasto.js');
 const MCP_NAME = 'rasto';
 /** Written into each installed skill folder, so uninstall only removes folders this tool made. */
 const MARKER = '.installed-by-rasto';
 
 const USAGE = `Usage:
-  rasto-remote skill [tutorials | testing]       (no name: list the skills)
-  rasto-remote integration install claude        (MCP server + skills for Claude Code, user scope)
-  rasto-remote integration status
-  rasto-remote integration uninstall claude
-  rasto-remote integration sync-plugin [--check] (development: refresh plugin/ from skills/ and bin/)`;
+  rasto skill [tutorials | testing]       (no name: list the skills)
+  rasto integration install cli           (the rasto command on your PATH)
+  rasto integration install claude        (MCP server + skills for Claude Code, user scope)
+  rasto integration status
+  rasto integration uninstall claude|cli
+  rasto integration sync-plugin [--check] (development: refresh plugin/ from skills/ and bin/)`;
 
 // ---------- skills ----------
 
@@ -59,7 +63,7 @@ function findSkill(name) {
 
 function skillCommand(args) {
   if (!args[0]) {
-    console.log('Rasto skills (print one with: rasto-remote skill <name>):\n');
+    console.log('Rasto skills (print one with: rasto skill <name>):\n');
     for (const skill of listSkills()) console.log(`  ${skill.folder.replace(/^rasto-/, '').padEnd(12)}${skill.description}\n`);
     return 0;
   }
@@ -155,9 +159,88 @@ function registeredServer() {
   }
 }
 
+// ---------- the rasto command on PATH ----------
+
+const CLI_MARKER = 'Installed by rasto integration install cli';
+
+/** Where the launcher goes: ~/.local/bin (Linux, macOS), %LOCALAPPDATA%\Rasto\bin (Windows). */
+function cliFolder() {
+  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Rasto', 'bin');
+  return path.join(os.homedir(), '.local', 'bin');
+}
+
+const cliFile = () => path.join(cliFolder(), process.platform === 'win32' ? 'rasto.cmd' : 'rasto');
+
+/** The launcher: runs this checkout's bin/rasto.js with node (from PATH; the node running this as a fallback). */
+function cliScript() {
+  if (process.platform === 'win32') {
+    return `@echo off\r\nrem ${CLI_MARKER} from ${ROOT}\r\nnode "${CLI}" %*\r\n`;
+  }
+  const quote = (value) => `'${value.replace(/'/g, `'\\''`)}'`;
+  return `#!/bin/sh\n# ${CLI_MARKER} from ${ROOT}\nNODE=$(command -v node || echo ${quote(process.execPath)})\nexec "$NODE" ${quote(CLI)} "$@"\n`;
+}
+
+const onPath = (folder) => (process.env.PATH || '').split(path.delimiter).some((dir) => dir && path.resolve(dir) === path.resolve(folder));
+
+function cliState() {
+  const file = cliFile();
+  if (!fs.existsSync(file)) return 'not installed';
+  const text = fs.readFileSync(file, 'utf8');
+  if (!text.includes(CLI_MARKER)) return 'present, not installed by Rasto';
+  return text === cliScript() ? 'installed, up to date' : 'installed, points elsewhere (install updates it)';
+}
+
+function installCli() {
+  const file = cliFile();
+  const state = cliState();
+  if (state === 'present, not installed by Rasto') {
+    console.error(`${file} exists and was not installed by Rasto: left alone. Remove it, or run ${CLI} directly.`);
+    return 1;
+  }
+  if (state === 'installed, up to date') console.log(`rasto command: already installed (${file} → ${CLI})`);
+  else {
+    fs.mkdirSync(cliFolder(), { recursive: true });
+    fs.writeFileSync(file, cliScript(), { mode: 0o755 });
+    console.log(`rasto command: ${state === 'not installed' ? 'installed' : 'updated'} (${file} → ${CLI})`);
+  }
+  if (!onPath(cliFolder())) {
+    console.log(process.platform === 'win32'
+      ? `${cliFolder()} is not on your PATH: add it (Settings → Environment variables → Path), then open a new terminal.`
+      : `${cliFolder()} is not on your PATH: add  export PATH="$HOME/.local/bin:$PATH"  to your shell profile.`);
+  }
+  console.log('Try: rasto doctor');
+  return 0;
+}
+
+function uninstallCli() {
+  const state = cliState();
+  if (state === 'not installed') console.log('rasto command: not installed');
+  else if (state === 'present, not installed by Rasto') console.log(`rasto command: left alone (${cliFile()} was not installed by Rasto)`);
+  else {
+    fs.rmSync(cliFile(), { force: true });
+    console.log(`rasto command: removed (${cliFile()})`);
+  }
+  return 0;
+}
+
+/** Asks a yes/no question on the terminal; no terminal (an agent, a script) answers no. */
+function confirm(question) {
+  if (!process.stdin.isTTY) return false;
+  process.stdout.write(`${question} [Y/n] `);
+  const buffer = Buffer.alloc(16);
+  let answer = '';
+  try {
+    answer = buffer.toString('utf8', 0, fs.readSync(0, buffer, 0, buffer.length, null)).trim();
+  } catch {
+    return false;
+  }
+  return !answer || /^y/i.test(answer);
+}
+
 function install(target) {
+  if (target === 'cli') return installCli();
   if (target !== 'claude') {
-    console.error('Only "claude" (Claude Code) can be installed into for now: rasto-remote integration install claude');
+    console.error('Install what? rasto integration install cli (the rasto command) or claude (Claude Code)');
     return 2;
   }
   if (!claudeAvailable()) {
@@ -197,16 +280,21 @@ function install(target) {
       continue;
     }
     copyTree(from, to);
-    fs.writeFileSync(path.join(to, MARKER), `Installed by rasto-remote integration install claude from ${from}\n`);
+    fs.writeFileSync(path.join(to, MARKER), `Installed by rasto integration install claude from ${from}\n`);
     console.log(`Skill ${skill.folder}: ${existed ? 'updated' : 'installed'} (${to})`);
   }
-  console.log('\nRestart Claude Code (or run /mcp) to pick up the server. Rasto must be running with ⚙ Settings → Recording → Remote control on.');
+  if (cliState() === 'not installed') {
+    if (confirm('\nAlso put the rasto command on your PATH (for you, in a terminal)?')) installCli();
+    else console.log('\nThe rasto command (for you, in a terminal): rasto integration install cli');
+  }
+  console.log('\nRestart Claude Code (or run /mcp) to pick up the server. Rasto starts by itself when a tool needs it.');
   return 0;
 }
 
 function uninstall(target) {
+  if (target === 'cli') return uninstallCli();
   if (target !== 'claude') {
-    console.error('Usage: rasto-remote integration uninstall claude');
+    console.error('Usage: rasto integration uninstall claude|cli');
     return 2;
   }
   if (!claudeAvailable()) {
@@ -235,7 +323,7 @@ function status() {
     console.log('Claude Code: the claude command was not found');
   } else {
     const server = registeredServer();
-    if (!server) console.log(`MCP server "${MCP_NAME}": not registered (run: rasto-remote integration install claude)`);
+    if (!server) console.log(`MCP server "${MCP_NAME}": not registered (run: rasto integration install claude)`);
     else if (server.path === MCP_SERVER) console.log(`MCP server "${MCP_NAME}": registered (${MCP_SERVER})`);
     else console.log(`MCP server "${MCP_NAME}": registered, but runs ${server.path || 'another command'}, not ${MCP_SERVER} (install fixes it)`);
   }
@@ -248,6 +336,7 @@ function status() {
     }
     console.log(`Skill ${skill.folder}: ${state} (${to})`);
   }
+  console.log(`rasto command: ${cliState()} (${cliFile()})${onPath(cliFolder()) ? '' : `; ${cliFolder()} is not on PATH`}`);
   const plugin = pluginDifferences();
   console.log(`Plugin folder: ${plugin.length ? `out of date (${plugin.join(', ')})` : 'in sync with skills/ and bin/'}`);
   return 0;
