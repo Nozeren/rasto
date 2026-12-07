@@ -374,22 +374,40 @@ function addToQueue(cases: ActiveCase[], what: string): string {
   const addingGuide = cases.some((c) => c.guide);
   const replacing = queue.length > 0 && (addingGuide || queue.some((c) => c.guide));
   if (replacing) queue = [];
+  autoQueued = false;
   queue.push(...cases);
   renderQueue();
   if (addingGuide) return `${what} queued. A guide is recorded on its own${replacing ? ', so it replaced the queue' : ''}.`;
   return `${what} added${replacing ? ' in place of the queued guide' : ''} (${queue.length} in the queue).`;
 }
 
+/**
+ * True while the queue holds only the loaded case, put there by leaving ① and not by the person. Back on ① it is
+ * taken out again, so what is loaded then (the same case, or another one) is what Next records.
+ */
+let autoQueued = false;
+
 /** Leaving ① with an empty queue records the loaded case on its own. */
 function queueLoadedCaseIfEmpty(): void {
   if (queue.length) return;
   const c = currentCase();
-  if (c) queue.push(c);
+  if (!c) return;
+  queue.push(c);
+  autoQueued = true;
+  renderQueue();
+}
+
+/** Back on ①: the case that was queued only by leaving it is no longer queued. */
+function dropAutoQueued(): void {
+  if (!autoQueued) return;
+  autoQueued = false;
+  queue = [];
   renderQueue();
 }
 
 function showView(next: View): void {
   view = next;
+  if (next === 'cases') dropAutoQueued();
   document.querySelectorAll<HTMLElement>('.view').forEach((v) => (v.hidden = v.dataset.view !== next));
 
   const flowIndex = FLOW.indexOf(next);
@@ -547,7 +565,7 @@ function renderCaseCard(): void {
 
   const scenario = loadedFeature.scenarios[scenarioIndex];
   const isGuide = loadedFeature.kind === 'guide';
-  $<HTMLDivElement>('case-id').textContent = isGuide ? 'Guide' : scenario.caseId ?? 'No case id';
+  $<HTMLDivElement>('case-id').textContent = isGuide ? 'Guide' : scenario.caseId ?? `Case ${scenarioIndex + 1} (no TestRail id)`;
   $<HTMLLabelElement>('include-bg-label').hidden = isGuide;
   $<HTMLDivElement>('case-name').textContent = (currentCase() as ActiveCase).title;
 
@@ -705,7 +723,7 @@ function renderQueue(): void {
   if (!queue.length && loaded) {
     const li = el('li', 'will');
     const who = el('div', 'who');
-    who.append(el('b', '', loaded.label), el('div', '', loaded.title));
+    who.append(el('b', '', shownId(loaded.label)), el('div', '', loaded.title));
     if (loaded.detail) who.append(el('div', 'row-detail', loaded.detail));
     li.append(icon('check'), who);
     list.appendChild(li);
@@ -720,7 +738,7 @@ function renderQueue(): void {
   queue.forEach((c, i) => {
     const li = el('li');
     const who = el('div', 'who');
-    who.append(el('b', '', c.label), el('div', '', c.title));
+    who.append(el('b', '', shownId(c.label)), el('div', '', c.title));
     if (c.detail) who.append(el('div', 'row-detail', c.detail));
     who.title = [c.title, c.detail].filter(Boolean).join('\n');
     const actions = el('span', 'actions');
@@ -729,7 +747,7 @@ function renderQueue(): void {
       b.append(icon(mark));
       b.type = 'button';
       b.title = title;
-      b.setAttribute('aria-label', `${title}: ${c.label}`);
+      b.setAttribute('aria-label', `${title}: ${shownId(c.label)}`);
       b.disabled = disabled;
       b.addEventListener('click', onClick);
       actions.appendChild(b);
@@ -773,7 +791,7 @@ function previewing(): boolean {
 /** Above the preview, in one line: which cases will be recorded, on what, at what size. */
 function showRecordSummary(what: string, width: number, height: number): void {
   const cases = queue.length ? queue : [currentCase()].filter((c): c is ActiveCase => !!c);
-  const names = cases.map((c) => c.label);
+  const names = cases.map((c) => shownId(c.label));
   const which = !cases.length ? '' : cases.length === 1 ? `${names[0]} ` : `${cases.length} cases (${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}) `;
   $<HTMLParagraphElement>('source-summary').textContent = `Will record ${which}on ${what}, ${width}×${height}.`;
   $<HTMLParagraphElement>('preview-caption').textContent = 'This is what the video will look like, step label included.';
@@ -1085,7 +1103,7 @@ async function enterSave(): Promise<void> {
 
   const cases = $<HTMLOListElement>('summary-cases');
   cases.innerHTML = '';
-  queue.forEach((c) => cases.appendChild(el('li', '', `${c.label}: ${c.title}`)));
+  queue.forEach((c) => cases.appendChild(el('li', '', `${shownId(c.label)}: ${c.title}`)));
   $<HTMLDivElement>('summary-source').textContent = selectedSource ? `${{ tab: 'Browser tab', window: 'Window', screen: 'Screen' }[selectedSource.kind]}: ${selectedSource.name}` : 'Nothing picked yet';
   renderRunState();
   $<HTMLDivElement>('summary-blur').textContent = blurSummary();
@@ -1519,7 +1537,7 @@ function renderRecording(): void {
   if (!activeCase) return;
   const step = activeCase.steps[stepIndex];
   const { section, position, total } = stepPosition(activeCase, stepIndex);
-  $<HTMLSpanElement>('rec-case').textContent = activeCase.label;
+  $<HTMLSpanElement>('rec-case').textContent = shownId(activeCase.label);
   // A guide is one thing recorded on its own: "Case 1 of 1" says nothing there.
   $<HTMLSpanElement>('rec-progress').textContent = activeCase.guide ? '' : `Case ${runIndex + 1} of ${runCases.length}`;
   $<HTMLDivElement>('rec-position').textContent = `${section} ${position}/${total}`;
@@ -2242,6 +2260,14 @@ function doneSaving(title: string, sub: string): void {
   lastLog = '';
 }
 
+/**
+ * A case's id as a person reads it: a scenario without a @C tag is "Case 1", not "S1". The id itself stays S1 in file
+ * names, the step log and what remote callers get.
+ */
+function shownId(text: string): string {
+  return text.replace(/^S(\d+)(?= · |$)/, 'Case $1');
+}
+
 /** "1 passed, 1 failed, 1 blocked, 1 without a result": the counts in the one order used everywhere. */
 function countsInWords(results: (string | null | undefined)[]): string {
   const count = (result: string) => results.filter((r) => (r ?? 'none') === result).length;
@@ -2306,7 +2332,7 @@ function readableError(message: string): string {
 /** A fact in the Done screen's Evidence line; `tone` marks one that needs a look ("2 failed") in words and colour. */
 function fact(text: string, tone: '' | 'bad' | 'warn' = ''): HTMLSpanElement {
   // Something that went wrong and something to look at are different marks, not only different colours.
-  return tone ? chip(text, tone === 'bad' ? 'error' : 'warn') : el('span', 'fact', text);
+  return tone ? chip(text, tone === 'bad' ? 'issue' : 'issue-warn') : el('span', 'fact', text);
 }
 
 /** The Done screen's lines about what was saved: File, Folder, Evidence, Report. */
@@ -2340,10 +2366,11 @@ function renderSaved(result: Extract<SaveResult, { ok: true }>, meta: RecordingM
   }
   // What needs a look first, on its own line; then what else was saved, as plain items.
   const flagged = el('div', 'facts');
-  flagged.append(...facts.filter((f) => f.classList.contains('chip')));
+  // Said where it comes from: these are the tested app's errors, not Rasto's and not the verdict.
+  flagged.append(el('span', 'found-label', result.api ? 'In the tested API:' : 'In the tested app:'), ...facts.filter((f) => f.classList.contains('chip')));
   const plain = el('div', 'facts plain');
   plain.append(...facts.filter((f) => !f.classList.contains('chip')));
-  evidence.append(...[flagged, plain].filter((box) => box.childElementCount));
+  evidence.append(...[flagged, plain].filter((box) => box.querySelector('.chip, .fact')));
 
   const report = $<HTMLElement>('done-report');
   report.textContent = '';
@@ -2392,10 +2419,13 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
     const saved = result.api ? 'API recording saved' : 'Recording saved';
     if (loggedCases.length) {
       // The headline says it is saved; how the cases went is counted under it, each result in its own chip.
-      const { chips, outcome, icon: mark } = runOutcome();
+      const { outcome, icon: mark } = runOutcome();
       setDoneMark(outcome, outcome === 'mixed' && result.api ? 'api' : mark);
       $<HTMLElement>('done-title').textContent = saved;
-      $<HTMLDivElement>('done-sub').replaceChildren(...chips);
+      // In words: the rows under it say each case's result once, as chips.
+      $<HTMLDivElement>('done-sub').textContent = loggedCases.some((c) => c.guide)
+        ? (loggedCases.every((c) => c.result) ? 'Guide recorded' : 'Guide not finished')
+        : countsInWords(loggedCases.map((c) => c.result));
     } else {
       // A recording left by a crash, saved from the Cases screen: its cases aren't loaded, so there is no outcome to give.
       setDoneMark('saved', 'check');
@@ -2620,7 +2650,7 @@ function renderDoneCases(): void {
     const [state, mark, word] = DONE_CHIPS[result ?? ''] ?? ['stopped', 'dash', 'No result'];
     const pill = stateChip(state, mark, word, true);
     const who = el('div', 'who');
-    who.append(el('b', '', c.guide ? 'Guide' : c.row ? `${c.id} · ${c.row}` : c.id), el('div', '', c.title));
+    who.append(el('b', '', c.guide ? 'Guide' : shownId(c.row ? `${c.id} · ${c.row}` : c.id)), el('div', '', c.title));
     li.append(pill, who);
     list.appendChild(li);
   });
@@ -2780,6 +2810,7 @@ function selectRun(entry: HistoryEntry): void {
 
   const video = $<HTMLVideoElement>('hr-video');
   video.hidden = !entry.videoExists;
+  $<HTMLDivElement>('hr-player').hidden = !entry.videoExists;
   // An API recording has no video to miss.
   $<HTMLDivElement>('hr-missing').hidden = entry.videoExists || api;
   if (entry.videoExists) video.src = fileUrl(entry.video);
@@ -2812,10 +2843,11 @@ function plural(n: number, word: string): string {
 }
 
 /** A small pill for the evidence row; `kind` colours it (error, warn, ok, muted). */
-function chip(text: string, kind: 'error' | 'warn' | 'ok' | 'muted' | 'note' | '' = ''): HTMLSpanElement {
+function chip(text: string, kind: 'error' | 'warn' | 'ok' | 'muted' | 'note' | 'issue' | 'issue-warn' | '' = ''): HTMLSpanElement {
   const node = el('span', `chip${kind ? ` ${kind}` : ''}`);
-  // The mark says it without the colour.
-  const mark = { error: 'error', warn: 'warn', ok: 'check', note: 'note' }[kind as 'error'];
+  // The mark says it without the colour. "issue" is evidence from the tested app that needs a look: a neutral chip
+  // with a red (or amber) mark, so it can't be read as the Failed verdict.
+  const mark = { error: 'error', warn: 'warn', ok: 'check', note: 'note', issue: 'error', 'issue-warn': 'warn' }[kind as 'error'];
   if (mark) node.append(icon(mark));
   node.append(text);
   return node;
@@ -2825,13 +2857,14 @@ function chip(text: string, kind: 'error' | 'warn' | 'ok' | 'muted' | 'note' | '
 function renderEvidence(entry: HistoryEntry, requests: HistoryRequest[] | null): void {
   const box = $<HTMLDivElement>('hr-evidence');
   box.innerHTML = '';
+  if (entry.browserConsole || entry.network) box.append(el('span', 'found-label', entry.kind === 'api' ? 'In the tested API:' : 'In the tested app:'));
   const steps = entry.cases.flatMap((c) => c.steps);
   if (entry.browserConsole === 'captured') {
     const entries = steps.flatMap((s) => s.console ?? []);
     const errors = entries.filter((e) => e.level === 'error').length;
     const warnings = entries.filter((e) => e.level === 'warn').length;
     box.append(errors || warnings
-      ? chip(`Console: ${[errors && plural(errors, 'error'), warnings && plural(warnings, 'warning')].filter(Boolean).join(', ')}`, errors ? 'error' : 'warn')
+      ? chip(`Console: ${[errors && plural(errors, 'error'), warnings && plural(warnings, 'warning')].filter(Boolean).join(', ')}`, errors ? 'issue' : 'issue-warn')
       : chip('Console: no errors', 'ok'));
   } else if (entry.browserConsole) {
     box.append(chip(`Console ${entry.browserConsole}`, 'muted'));
@@ -2840,8 +2873,8 @@ function renderEvidence(entry: HistoryEntry, requests: HistoryRequest[] | null):
     const failed = requests ? requests.filter((r) => r.failed).length : entry.network.failed;
     const total = requests ? requests.length : entry.network.requests;
     box.append(entry.kind === 'api'
-      ? chip(`Calls: ${plural(total, 'call')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok')
-      : chip(`Network: ${plural(total, 'request')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok'));
+      ? chip(`Calls: ${plural(total, 'call')}${failed ? `, ${failed} failed` : ''}`, failed ? 'issue' : 'ok')
+      : chip(`Network: ${plural(total, 'request')}${failed ? `, ${failed} failed` : ''}`, failed ? 'issue' : 'ok'));
     const show = el('button', 'link', 'Show .har');
     show.title = 'The .har file lists every request the page made. Browsers\' developer tools can open it.';
     show.type = 'button';
@@ -3140,21 +3173,48 @@ function formatAt(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${(seconds - m * 60).toFixed(1).padStart(4, '0')}`;
 }
 
-/**
- * The player's controls are drawn over the bottom of a video, where the step label is. So the element is made taller
- * than the picture by the controls' height, and the picture sits at its top (styles.css #hr-video).
- */
-const PLAYER_CONTROLS_PX = 44;
+/** Sizes the History video to its pane. */
 function fitPlayer(): void {
   const video = $<HTMLVideoElement>('hr-video');
   const room = video.parentElement?.clientWidth ?? 0;
   if (!video.videoWidth || !room) return;
   const ratio = video.videoWidth / video.videoHeight;
-  // As wide as the pane, unless that makes the picture taller than about half the window.
-  // (about a third: the actions and the first steps stay in view under it)
-  const pictureHeight = Math.min(room / ratio, Math.max(160, window.innerHeight * 0.3));
+  // As wide as the pane, unless that makes the picture taller than about a third of the window: the actions and the
+  // first steps stay in view under it. The controls are a bar of their own under the picture, never over it.
+  const pictureHeight = Math.min(room / ratio, Math.max(160, window.innerHeight * 0.32));
   video.style.width = `${Math.round(pictureHeight * ratio)}px`;
-  video.style.height = `${Math.round(pictureHeight + PLAYER_CONTROLS_PX)}px`;
+  video.style.height = `${Math.round(pictureHeight)}px`;
+}
+
+/** The player's own bar (as in the report): play, position, time, full screen. */
+function paintPlayer(): void {
+  const video = $<HTMLVideoElement>('hr-video');
+  const seek = $<HTMLInputElement>('hr-seek');
+  const total = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+  const mmss = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  seek.max = String(total);
+  seek.value = String(video.currentTime);
+  $<HTMLSpanElement>('hr-time').textContent = `${mmss(video.currentTime)} / ${mmss(total)}`;
+  $<HTMLElement>('hr-play-icon').setAttribute('href', video.paused ? '#i-play' : '#i-pause');
+  $<HTMLSpanElement>('hr-play-label').textContent = video.paused ? 'Play' : 'Pause';
+}
+{
+  const video = $<HTMLVideoElement>('hr-video');
+  const toggle = () => {
+    if (video.paused) void video.play().catch(() => undefined);
+    else video.pause();
+  };
+  for (const name of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'emptied'] as const) video.addEventListener(name, paintPlayer);
+  video.addEventListener('click', toggle);
+  $<HTMLButtonElement>('hr-play').addEventListener('click', toggle);
+  $<HTMLInputElement>('hr-seek').addEventListener('input', (event) => (video.currentTime = Number((event.target as HTMLInputElement).value)));
+  $<HTMLButtonElement>('hr-full').addEventListener('click', () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void $<HTMLDivElement>('hr-player').requestFullscreen().catch(() => undefined);
+  });
+  // The steps' case headers stick under the action bar: its real height (it differs with the font and the width).
+  const bar = $<HTMLDivElement>('hr-actions');
+  new ResizeObserver(() => $<HTMLElement>('history-detail').style.setProperty('--hr-actions-h', `${Math.round(bar.getBoundingClientRect().height)}px`)).observe(bar);
 }
 $<HTMLVideoElement>('hr-video').addEventListener('loadedmetadata', fitPlayer);
 window.addEventListener('resize', fitPlayer);
@@ -3305,6 +3365,7 @@ async function queueForRemote(feature: GherkinFeature, args: Record<string, unkn
   const withBackground = settings?.preferences.includeBackground ?? true;
   // Several features: cases loaded from TestRail (rasto record --testrail C101,C102 or R100), one feature each.
   const features = Array.isArray(args.features) ? (args.features as GherkinFeature[]) : [feature];
+  autoQueued = false;
   queue = features.flatMap((f) => f.scenarios.flatMap((scenario, i) =>
     (scenario.examples?.rows.length ? scenario.examples.rows : [null]).map((_, row) => buildCase(f, i, row, withBackground)),
   ));
@@ -3640,7 +3701,7 @@ $<HTMLInputElement>('include-bg').addEventListener('change', renderCaseCard);
 $<HTMLButtonElement>('add-queue').addEventListener('click', () => {
   const c = currentCase();
   if (!c) return;
-  setStatus(addToQueue([c], c.guide ? c.title : c.label), 'ok');
+  setStatus(addToQueue([c], c.guide ? c.title : shownId(c.label)), 'ok');
 });
 $<HTMLButtonElement>('add-all-rows').addEventListener('click', () => {
   const feature = loadedFeature;

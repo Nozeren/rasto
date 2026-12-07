@@ -34,6 +34,7 @@
     <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></symbol>
     <symbol id="i-paste" viewBox="0 0 16 16"><rect x="3.5" y="3" width="9" height="11" rx="1.5"/><path d="M6 3V2h4v1M6 7.5h4M6 10h4"/></symbol>
     <symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8M2.6 4.5v.1M2.6 8v.1M2.6 11.5v.1"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 16 16"><path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3"/></symbol>
     <symbol id="i-film" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M6.8 6.2v3.6L10 8z" fill="currentColor"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></symbol>
     <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></symbol>
@@ -173,7 +174,7 @@
           </div>
           <div id="access-warning" class="notice" hidden></div>
           <div id="wayland-pick" class="pick-row" hidden>
-            <div><b>A window or a screen</b><span>Your system asks which one when you press the button.</span></div>
+            <div><b>A window or a screen</b><span>A system picker opens when you press the button.</span></div>
             <button id="pick-system" type="button"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg><span>Choose a window or screen…</span></button>
           </div>
           <div id="sources" class="sources"></div>
@@ -198,15 +199,15 @@
       <div class="split">
         <div class="pane">
           <div class="form">
-            <label for="out-subject">Subject <button type="button" class="q" aria-label="What is the subject?" title="Subject: what you are testing, for example checkout or login. It names the first folder.">?</button></label>
+            <label for="out-subject">Subject<span class="label-sub">folder</span></label>
             <div class="field">
               <input id="out-subject" type="text" list="recent-subjects" placeholder="checkout" aria-describedby="out-subject-help">
-              <span id="out-subject-help" class="help">What is being tested. It names the first folder.</span>
+              <span id="out-subject-help" class="help">What you are testing, e.g. the app or the feature. It names the folder.</span>
             </div>
-            <label for="out-config">Config <button type="button" class="q" aria-label="What is the config?" title="Config: where the test runs, for example staging_chrome (environment and browser). It names the folder inside the subject's folder.">?</button></label>
+            <label for="out-config">Config<span class="label-sub">subfolder</span></label>
             <div class="field">
               <input id="out-config" type="text" list="recent-configs" placeholder="staging_chrome" aria-describedby="out-config-help">
-              <span id="out-config-help" class="help">Where it runs: environment and browser. It names the folder inside.</span>
+              <span id="out-config-help" class="help">Where it runs, e.g. the environment and browser. It names the folder inside.</span>
             </div>
             <span class="form-label" id="out-root-label">Folder</span>
             <div class="field">
@@ -325,15 +326,17 @@
               <div id="hr-meta" class="hint"></div>
             </div>
             <div id="hr-evidence" class="hr-evidence"></div>
-            <div class="hr-player"><video id="hr-video" controls preload="metadata"></video></div>
+            <div class="hr-player" id="hr-player"><video id="hr-video" preload="metadata"></video>
+              <div class="hr-controls"><button id="hr-play" type="button"><svg class="icon" aria-hidden="true"><use id="hr-play-icon" href="#i-play"></use></svg><span id="hr-play-label">Play</span></button><input id="hr-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the video"><span id="hr-time" class="time">00:00 / 00:00</span><button id="hr-full" type="button" class="icon-only" title="Full screen" aria-label="Full screen"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></button></div>
+            </div>
             <div id="hr-playing" class="hr-playing" hidden></div>
             <div id="hr-missing" class="notice" hidden>The video file is no longer there.</div>
-            <div class="hr-actions">
+            <div class="hr-actions" id="hr-actions">
               <button id="hr-report" type="button" class="primary" title="One .html with the video, the steps and their evidence, to send to someone without Rasto"><svg class="icon" aria-hidden="true"><use href="#i-report"></use></svg><span>Open report</span></button>
-              <button id="hr-show" type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span>Show in folder</span></button>
-              <button id="hr-copy" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span>Copy path</span></button>
+              <button id="hr-show" type="button" aria-label="Show in folder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span>Show in folder</span></button>
+              <button id="hr-copy" type="button" aria-label="Copy path"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span>Copy path</span></button>
               <span class="spacer"></span>
-              <button id="hr-load" type="button" title="Queue the same cases for a new recording">Load these cases</button>
+              <button id="hr-load" type="button" title="Queue the same cases for a new recording"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span class="keep">Load these cases</span></button>
             </div>
             <div id="hr-chapters-box" hidden>
               <div class="label">Chapters (click to jump)</div>
@@ -416,6 +419,7 @@
 
         <section id="set-recording">
           <h3>Recording</h3>
+          <p class="help">Where recordings are saved, and what goes into the video.</p>
           <div class="set-row">
             <span class="form-label">Parent folder</span>
             <div class="field"><div class="folder-line"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><code id="settings-root"></code><button id="settings-change-root" type="button">Change…</button></div><span class="help">Recordings go into subject / config folders inside it.</span></div>
@@ -428,14 +432,16 @@
             <label for="label-corner">Step label</label>
             <div class="field"><select id="label-corner" aria-describedby="label-corner-help"><option value="left">Bottom left</option><option value="right">Bottom right</option></select><span id="label-corner-help" class="help">Where the step is shown in the video. In tab recordings it moves aside when a click lands under it.</span></div>
           </div>
-          <label class="check"><input id="pref-bg" type="checkbox">
-            <span class="check-text"><span>Include Background steps by default <button type="button" class="q" aria-label="What are Background steps?" title="Background: the steps a .feature file runs before every scenario, such as signing in. Included, they are shown and recorded before the case's own steps.">?</button></span>
-            </span>
-          </label>
-          <label class="check"><input id="pref-clips" type="checkbox">
-            <span class="check-text"><span>With several cases, also save a clip per case</span>
-            </span>
-          </label>
+          <div class="set-row">
+            <span class="form-label">Background</span>
+            <div class="field"><div class="check-line"><label class="check"><input id="pref-bg" type="checkbox" aria-describedby="pref-bg-help"><span>Include Background steps by default</span></label></div>
+              <span id="pref-bg-help" class="help">Background: the steps a .feature file runs before every scenario, such as signing in.</span></div>
+          </div>
+          <div class="set-row">
+            <span class="form-label">Case clips</span>
+            <div class="field"><label class="check"><input id="pref-clips" type="checkbox" aria-describedby="pref-clips-help"><span>With several cases, also save a clip per case</span></label>
+              <span id="pref-clips-help" class="help">A clip is a short video cut from the recording.</span></div>
+          </div>
           <div class="set-row">
             <label for="failure-clip">Failure clip</label>
             <div class="field"><span class="unit"><input id="failure-clip" type="number" min="0" max="300" step="5" aria-describedby="failure-clip-help"> seconds</span><span id="failure-clip-help" class="help">Saved before each Fail as its own clip. 0 turns it off.</span></div>

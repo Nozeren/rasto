@@ -354,6 +354,7 @@ button.q:hover, button.q:focus-visible { color: var(--text); border-color: var(-
 .folder-line code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-line button { flex: none; min-height: var(--h-compact); padding: 0 var(--sp-3); }
 .field .check { margin: 0; }
+.label-sub { display: block; margin-top: -10px; font-size: var(--fs-caption); line-height: 1.2; color: var(--muted); }
 .file-preview .help .slot { padding: 0 var(--sp-1); border-radius: var(--r-chip); background: var(--c-neutral-tint); font-family: var(--font-mono); font-weight: 600; color: var(--text); }
 .file-preview { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--sp-4); }
 .file-folder { font: var(--fs-body) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
@@ -443,13 +444,25 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .hr-outcome .state-chip.small { min-width: 0; }
 .hr-head .hint { margin: 0; }
 /* The player is taller than the picture by the height of its controls, so they don't cover the step label. */
-.hr-player { border-radius: var(--r-control); overflow: hidden; background: #000; }
-#hr-video { display: block; width: 100%; margin: 0 auto; object-fit: contain; object-position: top; background: #000; }
+.hr-player { border-radius: var(--r-control); overflow: hidden; background: #000; border: 1px solid var(--border); }
+.hr-player[hidden] { display: none; }
+#hr-video { display: block; margin: 0 auto; object-fit: contain; background: #000; cursor: pointer; }
+/* The player's bar is under the picture: the step label at the bottom of the video is never covered. */
+.hr-controls { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); background: var(--surface-2); }
+.hr-controls button { min-height: var(--h-compact); padding: 0 var(--sp-2); flex: none; }
+.hr-controls input[type="range"] { flex: 1; min-width: 60px; height: 24px; margin: 0; padding: 0; border: none; background: none; accent-color: var(--accent); }
+.hr-controls .time { font: 600 var(--fs-caption) var(--font-mono); color: var(--muted); white-space: nowrap; }
+.hr-player:fullscreen { display: flex; flex-direction: column; border: none; border-radius: 0; }
+.hr-player:fullscreen #hr-video { flex: 1; min-height: 0; width: 100% !important; height: auto !important; }
 /* The actions stay in reach while the steps scroll under them. */
-.hr-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--sp-1)); padding: var(--sp-2) var(--sp-1); background: var(--surface); border-bottom: 1px solid var(--border); }
+.hr-actions { display: flex; flex-wrap: nowrap; gap: var(--sp-2); align-items: center; position: sticky; top: 0; z-index: 3; margin: 0 calc(-1 * var(--sp-1)); padding: var(--sp-2) var(--sp-1); background: var(--surface); border-bottom: 1px solid var(--border); }
+.hr-actions button { flex: none; }
+.hr-actions .spacer { flex: 1; min-width: 0; }
+/* What a jump scrolls to lands under the bar and the case header, not behind them. */
+#history-detail { scroll-padding-top: calc(var(--hr-actions-h, 53px) + 48px); }
 .hr-steps { display: flex; flex-direction: column; gap: 2px; }
 /* The case stays in sight while its steps scroll. */
-.hr-case { position: sticky; top: 53px; z-index: 1; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); padding: var(--sp-2) 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: var(--fs-row); }
+.hr-case { position: sticky; top: calc(var(--hr-actions-h, 53px) - 1px); z-index: 2; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); padding: var(--sp-2) 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: var(--fs-row); }
 .hr-case > span:nth-child(2) { white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-body); }
 .hr-case .hint { margin: 0; font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hr-step { display: grid; grid-template-columns: 64px 96px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: baseline; justify-content: stretch; min-height: 0; padding: 6px var(--sp-2); border: none; border-radius: var(--r-control); background: none; font-size: var(--fs-body); line-height: 1.4; text-align: left; white-space: normal; }
@@ -476,6 +489,9 @@ span.chip .icon { width: 14px; height: 14px; }
 span.chip.error { background: var(--c-fail-tint); color: var(--c-fail); }
 span.chip.warn { background: var(--c-warn-tint); color: var(--c-warn); }
 span.chip.ok { background: var(--c-pass-tint); color: var(--c-pass); }
+span.chip.issue .icon { color: var(--c-fail); }
+span.chip.issue-warn .icon { color: var(--c-warn); }
+.found-label { font-size: var(--fs-caption); color: var(--muted); }
 span.chip.muted { background: none; padding: 0; color: var(--muted); font-weight: 400; }
 span.chip.note { background: var(--c-note-tint); color: var(--c-note); }
 .hr-playing { font-size: var(--fs-body); color: var(--muted); }
@@ -542,6 +558,12 @@ span.chip.note { background: var(--c-note-tint); color: var(--c-note); }
 @media (max-width: 960px) {
   .split.history { grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.2fr); }
   .start-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* A narrow History pane: the secondary actions keep their icons and drop their words, so the bar stays one row. */
+@media (max-width: 1100px) {
+  .hr-actions button:not(.primary) span:not(.keep) { display: none; }
+}
+@media (max-width: 960px) {
   .settings { grid-template-columns: 136px minmax(0, 1fr); }
   .set-row, .settings-body .form { grid-template-columns: 112px minmax(0, 1fr); }
   .settings-body section > .check, .settings-body .tr-actions { margin-left: calc(112px + var(--sp-4)); }
@@ -685,7 +707,7 @@ button.result.blocked { background: var(--c-warn-fill); border-color: var(--c-wa
 .done-mark[data-outcome="mixed"] { background: var(--c-neutral-tint); color: var(--text); }
 .done-title { font-size: var(--fs-outcome); font-weight: 700; line-height: 1.2; margin: 0; }
 .done-sub { font-size: var(--fs-row); color: var(--muted); margin-top: var(--sp-1); display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
-.done-sub .state-chip.small { min-width: 0; }
+
 .done-sub .icon { width: 14px; height: 14px; }
 .done-view .queue { margin: 0; gap: var(--sp-1); flex: none; }
 .done-view .queue li { border-radius: var(--r-control); padding: var(--sp-2) var(--sp-3); gap: var(--sp-3); }
