@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check:redaction": "npm run build && node scripts/check-redaction.js",
     "check:report": "npm run build && node scripts/check-report.js",
+    "check:testrail": "npm run build && node scripts/check-testrail.js",
     "fix-electron": "node scripts/fix-electron.js",
     "icon": "electron scripts/render-icon.js",
     "dist": "npm run build && electron-builder --mac --publish never",

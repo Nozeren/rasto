@@ -5,9 +5,9 @@
  */
 import { openAsBlob, promises as fs } from 'fs';
 import path from 'path';
-import { Feature, parseGherkin, Step } from './gherkin';
+import { Feature, isStepLine, parseGherkin, Step } from './gherkin';
 
-interface TestRailCase {
+export interface TestRailCase {
   id: number;
   title: string;
   custom_preconds?: string | null;
@@ -155,11 +155,10 @@ export function parseCaseId(input: string): number | null {
 }
 
 /**
- * Loads a case as a Feature with a single scenario. Gherkin in the steps is parsed (including Scenario Outline +
+ * A TestRail case as a Feature with a single scenario. Gherkin in the steps is parsed (including Scenario Outline +
  * Examples); plain-text steps (older cases) become one step each, with the expected result appended.
  */
-export async function loadCase(caseId: number): Promise<Feature> {
-  const tc = await get<TestRailCase>(`get_case/${caseId}`);
+export function caseFeature(tc: TestRailCase): Feature {
   const preconds = htmlToText(tc.custom_preconds);
   const separated = tc.custom_steps_separated ?? [];
   const stepsText = separated.length ? separated.map((s) => htmlToText(s.content)).join('\n') : htmlToText(tc.custom_steps);
@@ -176,15 +175,20 @@ export async function loadCase(caseId: number): Promise<Feature> {
     };
   }
 
-  // Steps written as one text (TestRail's text template) without a Scenario line: Given / When / Then lines are a
-  // scenario all the same; any other text is one step per line. Without this such a case had no steps at all.
+  // Steps written as one text (TestRail's text template) without a Scenario line. Without this such a case had no
+  // steps at all.
   if (!separated.length && stepsText.trim()) {
-    const wrapped = parseGherkin(`Scenario: ${tc.title.replace(/\s+/g, ' ')}\n${preconds}\n${stepsText}`);
-    const scenario = wrapped.scenarios[0];
-    if (scenario?.steps.length) {
-      return { name: tc.title, background: wrapped.background, scenarios: [{ ...scenario, name: tc.title, caseId: id }] };
-    }
     const lines = stepsText.split('\n').map((line) => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    // Only Given / When / Then lines: a scenario all the same. The preconditions go before the Scenario line, so a
+    // Background in them stays a background.
+    if (lines.every(isStepLine)) {
+      const wrapped = parseGherkin(`${preconds}\nScenario: ${tc.title.replace(/\s+/g, ' ')}\n${stepsText}`);
+      const scenario = wrapped.scenarios[0];
+      if (scenario?.steps.length) {
+        return { name: tc.title, background: wrapped.background, scenarios: [{ ...scenario, name: tc.title, caseId: id }] };
+      }
+    }
+    // Any other text: one step per line, none dropped. (The parser skips lines that are not steps.)
     return {
       name: tc.title,
       background: parsed.background,
@@ -206,6 +210,11 @@ export async function loadCase(caseId: number): Promise<Feature> {
     background: parsed.background,
     scenarios: [{ name: tc.title, tags: [], caseId: id, steps, examples: null }],
   };
+}
+
+/** Loads a case from TestRail as a Feature with a single scenario. */
+export async function loadCase(caseId: number): Promise<Feature> {
+  return caseFeature(await get<TestRailCase>(`get_case/${caseId}`));
 }
 
 /** Lists the tests of a run with their current status, to pick one to record. */

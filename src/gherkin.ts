@@ -50,6 +50,11 @@ function splitRow(line: string): string[] {
   return line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
 }
 
+/** True when the line is a step: it starts with Given, When, Then, And, But or *. */
+export function isStepLine(line: string): boolean {
+  return stepFrom(line.trim()) !== null;
+}
+
 function stepFrom(line: string): Step | null {
   for (const keyword of STEP_KEYWORDS) {
     if (line === keyword || line.startsWith(`${keyword} `)) {
