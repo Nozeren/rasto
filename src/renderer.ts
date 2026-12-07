@@ -285,21 +285,22 @@ function elapsedMs(): number {
   return activeMs + (isRecording() && !paused ? Date.now() - segmentStart : 0);
 }
 
+/** A hotkey's keys as a person reads them, one entry per key: ["Ctrl", "Alt", "F5"], on a Mac ["⌃", "⌥", "F5"]. */
+function acceleratorParts(accelerator: string): string[] {
+  const names: Record<string, string> = IS_MAC
+    ? { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘', Right: '→', Left: '←', Up: '↑', Down: '↓', Space: '␣' }
+    : { Control: 'Ctrl', Command: 'Win' };
+  return accelerator.split('+').filter(Boolean).map((part) => names[part] ?? part);
+}
+
 function prettyAccelerator(accelerator: string): string {
   if (!accelerator) return '—';
-  if (!IS_MAC) return accelerator.replace('Control', 'Ctrl').replace('Command', 'Win');
-  const symbols: Record<string, string> = {
-    Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘',
-    Right: '→', Left: '←', Up: '↑', Down: '↓', Space: '␣',
-  };
-  return accelerator.split('+').map((part) => symbols[part] ?? part).join('');
+  return acceleratorParts(accelerator).join(IS_MAC ? '' : '+');
 }
 
 /** A hotkey as keycaps, one per key: [Ctrl] [Alt] [N]. */
 function keycaps(accelerator: string): HTMLElement[] {
-  const pretty = prettyAccelerator(accelerator);
-  const parts = IS_MAC ? [...pretty] : pretty.split('+');
-  return parts.filter(Boolean).map((part) => el('kbd', '', part));
+  return acceleratorParts(accelerator).map((part) => el('kbd', '', part));
 }
 
 /** A notice with its mark: the text, and after it anything to act on (a button). Hidden when there is no text. */
@@ -359,7 +360,7 @@ function stepPosition(c: ActiveCase, index: number): { section: string; position
 const FLOW: View[] = ['cases', 'source', 'save'];
 
 function canLeave(from: View): string | null {
-  if (from === 'cases' && !queue.length && !currentCase()) return 'Load a case first: nothing is queued.';
+  if (from === 'cases' && !queue.length && !currentCase()) return 'Load a case first.';
   if (from === 'source' && !selectedSource) return 'Pick what to record first.';
   return null;
 }
@@ -443,6 +444,17 @@ function updateNext(): void {
   const missing = FLOW.includes(view) ? canLeave(view) : null;
   next.disabled = !!missing;
   next.title = missing ?? '';
+  // The reason is said next to the button, not only in its tooltip.
+  $<HTMLSpanElement>('next-reason').textContent = missing ?? '';
+  // One filled button at a time: the step to take now. With nothing loaded on Cases that is Load (or the open paste
+  // box, or the tutorial's Render); once there is something to record it is Next.
+  const pasting = !$<HTMLDivElement>('paste-box').hidden;
+  const tutorial = !$<HTMLDivElement>('tutorial-card').hidden;
+  const waiting = view === 'cases' && !!missing;
+  next.classList.toggle('primary', !missing);
+  $<HTMLButtonElement>('paste-use').classList.toggle('primary', waiting && pasting);
+  $<HTMLButtonElement>('tutorial-render').classList.toggle('primary', waiting && tutorial && !pasting);
+  $<HTMLButtonElement>('case-load').classList.toggle('primary', waiting && !pasting && !tutorial);
 }
 
 function setCompressing(value: boolean): void {
@@ -529,7 +541,8 @@ function renderCaseCard(): void {
     !!loadedFeature || !$<HTMLDivElement>('run-box').hidden || !$<HTMLDivElement>('paste-box').hidden || !$<HTMLDivElement>('tutorial-card').hidden;
   card.hidden = !loadedFeature;
   $<HTMLButtonElement>('toggle-paste').setAttribute('aria-expanded', String(!$<HTMLDivElement>('paste-box').hidden));
-  updateNext();
+  // The queue panel shows the loaded case while the queue is empty (it is what Next records).
+  renderQueue();
   if (!loadedFeature) return;
 
   const scenario = loadedFeature.scenarios[scenarioIndex];
@@ -545,6 +558,8 @@ function renderCaseCard(): void {
     const option = el('option', '', `${s.caseId ? `${s.caseId} · ` : ''}${s.name}`);
     option.value = String(i);
     option.selected = i === scenarioIndex;
+    option.disabled = !s.steps.length;
+    if (!s.steps.length) option.textContent += ' (no steps)';
     select.appendChild(option);
   });
 
@@ -597,7 +612,8 @@ function useFeature(feature: GherkinFeature, source: string): boolean {
   }
   showNotice('cases-notice', '');
   loadedFeature = feature;
-  scenarioIndex = 0;
+  // Start at the first scenario that has steps: one without any can't be recorded.
+  scenarioIndex = Math.max(0, feature.scenarios.findIndex((s) => s.steps.length));
   rowIndex = 0;
   $<HTMLInputElement>('include-bg').checked = settings?.preferences.includeBackground ?? true;
   $<HTMLDivElement>('paste-box').hidden = true;
@@ -668,11 +684,35 @@ function renderQueue(): void {
   $<HTMLSpanElement>('queue-count').textContent = String(queue.length);
   $<HTMLButtonElement>('clear-queue').disabled = !queue.length;
 
-  $<HTMLParagraphElement>('queue-hint').hidden = !queue.length;
   updateNext();
+  // The model: a loaded case is recorded as it is. Queueing is only for recording several in one video.
+  const loaded = queue.length ? null : currentCase();
+  $<HTMLElement>('queue-title').textContent = queue.length ? 'Queue' : 'Will record';
+  $<HTMLSpanElement>('queue-count').hidden = !queue.length;
+  $<HTMLButtonElement>('clear-queue').hidden = !queue.length;
+  const hint = $<HTMLParagraphElement>('queue-hint');
+  hint.textContent = queue.length
+    ? 'Recorded one after another in the same video, in this order. Next records the queue.'
+    : loaded
+      ? 'Next records this case as it is. To record several cases in one video, press Add to queue, then load the next one.'
+      : '';
+  hint.hidden = !hint.textContent;
+  // With a queue, a loaded case that isn't in it would be left out: say so next to its button.
+  const stray = queue.length ? currentCase() : null;
+  const left = !!stray && !queue.some((c) => c.label === stray.label && c.title === stray.title);
+  $<HTMLSpanElement>('queue-note').textContent = left ? 'Not in the queue yet: Next records only the queue.' : '';
+  if (!queue.length && loaded) {
+    const li = el('li', 'will');
+    const who = el('div', 'who');
+    who.append(el('b', '', loaded.label), el('div', '', loaded.title));
+    if (loaded.detail) who.append(el('div', 'row-detail', loaded.detail));
+    li.append(icon('check'), who);
+    list.appendChild(li);
+    return;
+  }
   if (!queue.length) {
     const empty = el('li', 'empty');
-    empty.append(el('b', '', 'Nothing queued yet'), 'Load a case, then press Add to queue. Queued cases are recorded one after another in the same video.');
+    empty.append(el('b', '', 'Nothing to record yet'), 'Load a case: it is recorded as it is. Queue several to record them one after another in the same video.');
     list.appendChild(empty);
     return;
   }
@@ -715,8 +755,8 @@ function moveQueued(index: number, delta: number): void {
 // ② What to record
 
 let allSources: CaptureSource[] = [];
-/** On Wayland: the person asked for the system's picker, so windows and screens may be listed. */
-let pickedFromSystem = false;
+/** On Wayland: what the person chose in the system's picker, kept while the list is rebuilt without asking again. */
+let pickedSources: CaptureSource[] = [];
 
 async function enterSource(): Promise<void> {
   if (!allSources.length) await loadSources();
@@ -729,7 +769,12 @@ function previewing(): boolean {
   return stream !== null || (tabStreaming && tabFrame !== null);
 }
 
-async function loadSources(): Promise<void> {
+/**
+ * Lists what can be recorded. On Wayland listing windows and screens opens the system's picker, so it happens only
+ * with `pick`: the person pressed "Choose a window or screen…", or a remote record asked with pick. It is not
+ * remembered: every other reload keeps what was chosen last and opens nothing.
+ */
+async function loadSources(pick = false): Promise<void> {
   const warning = $<HTMLDivElement>('access-warning');
   const access = await window.recorder.screenAccess();
   warning.hidden = access === 'granted';
@@ -749,7 +794,8 @@ async function loadSources(): Promise<void> {
     // On Wayland listing windows opens the system's picker, so that waits for its button ("Choose a window or screen…").
     const wayland = await window.recorder.isWayland();
     $<HTMLDivElement>('wayland-pick').hidden = !wayland;
-    const [tabs, sources] = await Promise.all([window.recorder.listTabs(), wayland && !pickedFromSystem ? [] : window.recorder.listSources()]);
+    const [tabs, sources] = await Promise.all([window.recorder.listTabs(), wayland && !pick ? pickedSources : window.recorder.listSources()]);
+    if (wayland && pick) pickedSources = sources;
     allSources = [...tabs, ...sources];
   } catch (error) {
     setStatus(`Could not list screens and windows: ${(error as Error).message}`, 'error');
@@ -1670,7 +1716,7 @@ function pushHud(): void {
     canNext: stepIndex < activeCase.steps.length - 1,
     finishing,
     countdownUntil,
-    keys: settings ? Object.fromEntries((Object.keys(HOTKEY_LABELS) as HotkeyAction[]).map((a) => [a, prettyAccelerator(settings?.hotkeys[a] ?? '')])) as Record<HotkeyAction, string> : undefined,
+    keys: settings ? Object.fromEntries((Object.keys(HOTKEY_LABELS) as HotkeyAction[]).map((a) => [a, acceleratorParts(settings?.hotkeys[a] ?? '')])) as Record<HotkeyAction, string[]> : undefined,
   });
 }
 
@@ -3111,7 +3157,7 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
     }
   } else {
     // pick (Wayland, asked for on purpose): listing opens the system picker; what the person chose there is recorded.
-    await loadSources();
+    await loadSources(args.pick === true);
     const wanted = String(args.window ?? '').toLowerCase();
     const screens = allSources.filter((s) => s.kind !== 'tab');
     // sourceId: the one source the person allowed in Rasto's dialog (no HUD); nothing else may be recorded instead.
@@ -3468,8 +3514,7 @@ $<HTMLButtonElement>('start-feature').addEventListener('click', () => $<HTMLButt
 $<HTMLButtonElement>('start-paste').addEventListener('click', () => $<HTMLButtonElement>('toggle-paste').click());
 $<HTMLButtonElement>('start-tutorial').addEventListener('click', () => $<HTMLButtonElement>('open-tutorial').click());
 $<HTMLButtonElement>('pick-system').addEventListener('click', () => {
-  pickedFromSystem = true;
-  void loadSources();
+  void loadSources(true);
 });
 $<HTMLButtonElement>('copy-chrome').addEventListener('click', async () => {
   await window.recorder.copyText($<HTMLElement>('chrome-command').textContent ?? '');

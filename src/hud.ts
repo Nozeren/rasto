@@ -43,7 +43,7 @@
     byId<HTMLButtonElement>('blocked').hidden = s.guide;
 
     // Keycap hints: the last key on each result button; the keys all three share ("Ctrl+Alt") once, top right.
-    const combos = (['pass', 'fail', 'blocked'] as const).map((action) => (s.keys?.[action] ?? '').split('+').filter(Boolean));
+    const combos = (['pass', 'fail', 'blocked'] as const).map((action) => s.keys?.[action] ?? []);
     const shared = combos.every((keys) => keys.length > 1 && keys.slice(0, -1).join('+') === combos[0].slice(0, -1).join('+'));
     (['pass', 'fail', 'blocked'] as const).forEach((action, i) => {
       const cap = byId(`key-${action}`);
@@ -52,7 +52,7 @@
       cap.hidden = !shared || !keys.length;
       cap.textContent = keys[keys.length - 1] ?? '';
       const name = action === 'pass' ? (s.guide ? 'Guide done' : 'This case passed') : action === 'fail' ? 'This case failed' : 'This case is blocked';
-      byId<HTMLButtonElement>(action).title = s.keys?.[action] ? `${name} (${s.keys[action]})` : name;
+      byId<HTMLButtonElement>(action).title = keys.length ? `${name} (${keys.join(' + ')})` : name;
     });
     const hint = byId('keys-hint');
     hint.hidden = !shared;
@@ -67,7 +67,7 @@
       hint.append('+ key');
     }
     for (const [id, action, label] of [['prev', 'previous', 'Previous step'], ['next', 'next', 'Next step'], ['note', 'note', 'Add a note to this step']] as const) {
-      describeButton(id, s.keys?.[action] ? `${label} (${s.keys[action]})` : label);
+      describeButton(id, s.keys?.[action]?.length ? `${label} (${s.keys[action].join(' + ')})` : label);
     }
 
     const stepEl = byId('step');

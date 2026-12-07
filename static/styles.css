@@ -150,6 +150,9 @@ button.strong { border-color: var(--accent); color: var(--accent); font-weight: 
 /* Starting a recording is the record colour, not the blue of "next". */
 button.primary.record { background: var(--c-record-fill); border-color: var(--c-record-fill); }
 button.primary.record:hover:not(:disabled) { background: var(--c-record-fill); }
+/* Back, and anything else that must not compete: no border, no fill. */
+button.ghost { border-color: transparent; background: none; color: var(--muted); }
+button.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 button.link { display: inline; min-height: 24px; border: none; background: none; padding: 0 2px; color: var(--accent); }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 button.icon-only { width: var(--h-control); padding: 0; }
@@ -287,6 +290,10 @@ button.chip.selected { background: var(--accent-fill); border-color: var(--accen
 
 .queue { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); overflow: auto; }
 .queue li { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-body); }
+/* The loaded case, shown as what Next records while nothing is queued. */
+.queue li.will { border-color: var(--control-border); }
+.queue li.will > .icon { color: var(--c-pass); }
+.queue-note { flex: 1; margin: 0; align-self: center; }
 .queue li.empty { display: block; margin: 0; max-width: none; border-style: dashed; color: var(--muted); text-align: center; padding: var(--sp-5) var(--sp-4); }
 .queue li.empty b { display: block; color: var(--text); font-size: var(--fs-row); margin-bottom: var(--sp-1); }
 .queue .n { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 16px; }
@@ -349,7 +356,9 @@ button.chip.selected { background: var(--accent-fill); border-color: var(--accen
 .status { flex: 1; font-size: var(--fs-body); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status[data-kind="ok"] { color: var(--c-pass); }
 .status[data-kind="error"] { color: var(--c-fail); font-weight: 600; white-space: normal; }
-.nav { display: flex; gap: var(--sp-2); }
+.nav { display: flex; align-items: center; gap: var(--sp-2); }
+.next-reason { font-size: var(--fs-body); color: var(--text); margin-right: var(--sp-2); }
+.nav #next { min-height: var(--h-primary); padding: 0 var(--sp-5); }
 .nav button.primary { min-height: var(--h-primary); padding: 0 var(--sp-5); font-size: var(--fs-row); }
 .nav #back { min-height: var(--h-primary); }
 #next .icon:first-child { display: none; }

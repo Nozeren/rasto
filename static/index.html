@@ -69,7 +69,7 @@
         <div class="pane">
           <div class="search">
             <input id="case-input" type="text" aria-label="TestRail case or run" placeholder="TestRail case C1234 or run R100" autocomplete="off" spellcheck="false">
-            <button id="case-load" type="button">Load</button>
+            <button id="case-load" type="button" class="primary">Load</button>
           </div>
           <div class="search-alt">
             <span class="or">or</span>
@@ -96,7 +96,7 @@
             </div>
             <div class="card-actions">
               <button id="tutorial-check" type="button">Check</button>
-              <button id="tutorial-render" type="button" class="strong">Render video</button>
+              <button id="tutorial-render" type="button">Render video</button>
             </div>
             <div id="tutorial-check-result" class="tutorial-check" hidden></div>
           </div>
@@ -104,7 +104,7 @@
           <div id="paste-box" class="card" hidden>
             <textarea id="paste-text" rows="7" aria-label="Steps to record" placeholder="Paste a Scenario, just Given / When / Then lines, or a guide (# title and numbered steps)"></textarea>
             <div id="paste-error" class="field-error" role="alert" hidden></div>
-            <div class="card-actions"><button id="paste-use" type="button" class="strong">Use these steps</button></div>
+            <div class="card-actions"><button id="paste-use" type="button">Use these steps</button></div>
           </div>
 
           <div id="run-box" class="card" hidden>
@@ -133,8 +133,9 @@
               <div id="case-steps"></div>
             </details>
             <div class="card-actions">
+              <span id="queue-note" class="help queue-note"></span>
               <button id="add-all-rows" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>Add all rows</span></button>
-              <button id="add-queue" type="button" class="strong"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>Add to queue</span></button>
+              <button id="add-queue" type="button" title="For recording several cases in one video: queue this one, then load the next"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>Add to queue</span></button>
             </div>
           </div>
 
@@ -152,7 +153,7 @@
 
         <aside class="pane side">
           <div class="side-head">
-            <h2>Queue <span id="queue-count" class="count">0</span></h2>
+            <h2><span id="queue-title">Queue</span> <span id="queue-count" class="count">0</span></h2>
             <button id="clear-queue" type="button" class="link">Clear</button>
           </div>
           <ol id="queue" class="queue"></ol>
@@ -384,7 +385,8 @@
     <div id="status" class="status" data-kind="info" role="status"></div>
     <div id="announce" class="sr-only" role="status"></div>
     <div class="nav">
-      <button id="back" type="button"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg><span>Back</span></button>
+      <span id="next-reason" class="next-reason"></span>
+      <button id="back" type="button" class="ghost"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg><span>Back</span></button>
       <button id="next" type="button" class="primary"><svg class="icon" aria-hidden="true"><use id="next-icon-before" href="#i-record"></use></svg><span id="next-label">Next</span><svg class="icon after" aria-hidden="true"><use href="#i-next"></use></svg></button>
     </div>
   </footer>

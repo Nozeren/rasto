@@ -240,8 +240,8 @@ interface HudState {
   finishing: boolean;
   /** Epoch ms when the countdown ends and recording starts; 0 when not counting down. */
   countdownUntil: number;
-  /** The hotkeys as shown to a person ("Ctrl+Alt+P"), for the keycap hints on the buttons. */
-  keys?: Record<HotkeyAction, string>;
+  /** The hotkeys as a person reads them, one entry per key (["Ctrl", "Alt", "1"]), for the keycap hints. */
+  keys?: Record<HotkeyAction, string[]>;
 }
 
 type HudAction = HotkeyAction | 'stop' | 'show-main';
