@@ -55,6 +55,9 @@ PNG and quits. Before that, `RASTO_SNAPSHOT_JS='…'` runs a script in the page 
 `RASTO_SNAPSHOT_DELAY=<ms>` sets the waits, and `RASTO_SNAPSHOT_TARGET=hud` captures the recording HUD instead. Handy
 to check layout changes.
 
+`npm run check:redaction` checks what Rasto masks before it stores a `.har` or an API recording (headers, URLs, JSON
+and form bodies, cut bodies, error text) against the built code.
+
 After editing [`skills/`](../skills) or the MCP server, refresh the plugin's copies with
 `node bin/integration.js integration sync-plugin` (`--check` exits 1 when they are out of date).
 

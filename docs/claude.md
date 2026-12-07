@@ -14,9 +14,10 @@ to use those tools well.
 
 ## What the agent can do
 
-- **rasto-testing**: record a test run with notes that say what is being checked, pass or fail with a reason; after a
-  Fail, read the evidence and the frames around the failing step and draft a bug report; check a video for secrets and
-  personal data before it is shared.
+- **rasto-testing**: record a test run with notes that say what is being checked, pass or fail with a reason; test an
+  API by sending its requests through Rasto (an API recording: the calls of each step are the evidence, no video);
+  after a Fail, read the evidence and the frames around the failing step and draft a bug report; check a video for
+  secrets and personal data before it is shared.
 - **rasto-tutorials**: make a narrated how-to video of a web app. The agent explores the app, writes the lesson script
   (`script.json`), checks it, shows you the narration, has Rasto render it, then reviews the frames and tests the
   video on a sub-agent that learns the task from it alone. Needs Chrome and Piper: see
@@ -80,13 +81,15 @@ Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional par
 |---|---|---|
 | `rasto_windows` | | The windows and screens Rasto can record |
 | `rasto_tabs` | | The tabs of the browser on the debugging port |
-| `rasto_record` | `feature`, `window?`, `tab?`, `subject?`, `config?`, `run?` | Records a `.feature` or `.md` guide in the window or tab whose title (or URL) contains the text; `run` posts the results to that TestRail run |
+| `rasto_record` | `feature` or `steps`, `window?`, `tab?` or `api?`, `subject?`, `config?`, `run?` | Records a `.feature`, a `.md` guide or Gherkin text in the window or tab whose title (or URL) contains the text, or with `api: true` as an API recording (no video); `run` posts the results to that TestRail run |
+| `rasto_request` | `method?`, `url`, `headers?`, `body?` or `json?`, `timeoutMs?` | During an API recording: sends the request, logs it (redacted) under the current step, answers the real response (body cut at 64 KB) |
+| `rasto_exchange` | `request`, `response` or `error`, `startedAt`, `timeMs` | During an API recording: logs a call made with another client |
 | `rasto_control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done`, `stop` | What the hotkeys do |
 | `rasto_note` | `text` | A note on the step on screen: what it is checking, or why it failed |
 | `rasto_status` | | What Rasto is doing: view, case, step, results, saved file, TestRail outcome |
 | `rasto_recordings` | `limit?` (20), `filter?` (text, case id or `fail`) | Recent recordings, as History lists them |
-| `rasto_evidence` | `recording?` (id or path, default the latest), `case?` | Per step: time, result, notes, console errors and warnings, failed requests, clips, report path |
-| `rasto_frames` | `video?` or `recording?`; `at?` (seconds[]), `every?` with `from?`/`to?`, or `step?` (`{ case, step }`); `width?` (960) | JPEG frames to look at, each with its time; at most 60 a call (200 at width ≤ 480), then `next.from` |
+| `rasto_evidence` | `recording?` (id or path, default the latest), `case?` | Per step: time, result, notes, console errors and warnings, failed requests, clips, report path; for an API recording each step's calls, failed ones flagged |
+| `rasto_frames` | `video?` or `recording?`; `at?` (seconds[]), `every?` with `from?`/`to?`, or `step?` (`{ case, step }`); `width?` (960) | JPEG frames to look at, each with its time; at most 60 a call (200 at width ≤ 480), then `next.from`. Not for API recordings |
 | `rasto_tutorial_schema` | | The `script.json` format and an example |
 | `rasto_tutorial_check` | `script`, `baseUrl?`, `strict?` (true) | A dry run with a screenshot after each step |
 | `rasto_tutorial_render` | `script`, `baseUrl?`, `stages?` (`capture`, `voice`, `compose`), `voice?`, `output?`, `displayHost?` | Starts a render in the background; answers a job id |

@@ -32,6 +32,9 @@ and on Linux the recording bar isn't hidden from whole-screen recordings ([platf
 - **What the browser saw** (Chrome or Edge, optional): console errors under each step, the network log as a `.har`
   file with secrets removed and, in browser-tab recordings, clicks and typing in the video and password and card
   fields blurred ([Browser](docs/browser.md)).
+- **Backend tests leave evidence too.** An API recording has the same cases, steps and results with no video: each
+  step lists the HTTP calls made during it, secrets masked, from the pytest plugin or an agent sending its requests
+  through Rasto ([API recordings](docs/recordings.md#api-recordings)).
 - **Cases from where you keep them:** pasted steps, a `.feature` file, or TestRail, with results posted back
   ([TestRail](docs/testrail-and-rumo.md)). Recordings can also go to Rumo, a BDD test management app
   ([Rumo](docs/testrail-and-rumo.md#rumo)), and Markdown how-tos become [guides](docs/guides.md).
@@ -46,8 +49,8 @@ and on Linux the recording bar isn't hidden from whole-screen recordings ([platf
   that embeds it. Use test accounts and test data, or record a browser tab instead.
 - **Blur is best effort.** In browser-tab recordings, the password, card, bank and ID fields Rasto recognises are
   pixelated. Fields with neutral names and embedded payment forms are not. Watch a video before you share it.
-- **Secrets in the network log** (cookies, tokens, passwords, API keys, card numbers), when you turn that log on, are
-  replaced with `REDACTED`.
+- **Secrets in the network log** (cookies, tokens, passwords, API keys, card numbers), when you turn that log on, and
+  in API recordings, are replaced with `REDACTED`.
 - **The browser's debugging port**, needed only for the browser extras, lets any program on your computer control
   that browser. Use a separate browser profile for testing.
 - **Remote control** for scripts is off by default and listens only on your computer, with a token only you can read.

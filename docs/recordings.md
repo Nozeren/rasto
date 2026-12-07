@@ -9,6 +9,7 @@
 - [The report](#the-report)
 - [Clips](#clips)
 - [How a recording is saved](#how-a-recording-is-saved)
+- [API recordings](#api-recordings)
 
 ## File names
 
@@ -114,3 +115,39 @@ off). The step log lists them under `clips` with where they are in the video. A 
    again**.
 
 Where the user-data folder is: [Platform notes](platforms.md).
+
+## API recordings
+
+An API recording is the evidence of a backend test: the same cases, steps, Pass / Fail / Blocked and notes as a video,
+but no video. Under each step are the HTTP calls made while it was current: method, URL, status, time, request and
+response headers and bodies. An agent starts one with `rasto_record` and `api: true` and sends its requests with
+`rasto_request` ([Claude](claude.md)); the [pytest plugin](pytest-bdd.md) records scenarios that never open a browser
+this way; a script uses [`/record`, `/request` and `/exchange`](remote-control.md#http-api). While it runs, the main
+window shows the case, the step, the step's calls as they come and the Pass / Fail / Blocked / Next buttons, so a
+person can drive it too.
+
+It is named like any recording and leaves:
+
+```
+05_C201-C202_fail.json              the step log, "kind": "api": each step with its calls (index, time, status, ms)
+05_C201-C202_fail.har               every call with headers and bodies (up to 1 MB each), by index
+05_C201-C202_fail.html              the report: each step's calls, failed ones open, JSON pretty-printed
+```
+
+```json
+{ "at": "00:06.9", "step": "Step 2/3", "text": "When I ask for an item that does not exist",
+  "notes": [{ "at": "00:06.9", "text": "Item 404 should answer 404 with an error message" }],
+  "exchanges": [{ "index": 4, "at": "00:06.9", "method": "GET", "url": "https://staging.example.com/api/items/404",
+                  "status": 404, "ms": 31, "failed": true }] }
+```
+
+Times are from the start of the recording. A call fails when its status is 400 or more, or when there was no response
+(`status` 0 and an `error`). Secrets are masked before anything is stored, with the `.har` rules: credential headers
+(Authorization, Cookie, API keys, any header named like a token or session), a user and password in a URL, and values
+whose name looks like a password, token, secret or key (`key`, `api_key`, `sig`, `client_secret`…) in query strings,
+form and JSON bodies (also in a body cut at 1 MB) and error messages, plus an OAuth `code` in query strings and form
+bodies. ⚙ Settings → Browser → Secrets ("Keep cookies, tokens and passwords") turns that off, as for a `.har`.
+
+History shows it with an **API** pill and the calls under each step. Posting to TestRail attaches the step log, the
+`.har` and the report (no clips); the result's comment lists each step's calls. Sending to Rumo sends the step log with
+the `.har` and the report.

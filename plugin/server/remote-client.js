@@ -60,7 +60,10 @@ module.exports = {
   status: () => request('GET', '/status'),
   windows: () => request('GET', '/windows'),
   tabs: () => request('GET', '/tabs'),
-  record: ({ feature, window, tab, subject, config, run }) => request('POST', '/record', { feature: path.resolve(feature), window, tab, subject, config, run }),
+  record: ({ feature, steps, api, window, tab, subject, config, run }) =>
+    request('POST', '/record', { feature: feature ? path.resolve(feature) : undefined, steps, api, window, tab, subject, config, run }),
+  request: ({ method, url, headers, body, json, timeoutMs }) => request('POST', '/request', { method, url, headers, body, json, timeoutMs }),
+  exchange: (exchange) => request('POST', '/exchange', exchange),
   control: (action) => request('POST', '/control', { action }),
   note: (text) => request('POST', '/note', { text }),
   tutorialSchema: () => request('GET', '/tutorial/schema'),

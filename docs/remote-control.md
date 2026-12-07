@@ -48,6 +48,22 @@ URL contains `--tab` (at once). `--subject` and `--config` default to the last o
 With `--run`, `status` has a `testrail` object once the video is saved: wait while its `state` is `posting`; it then
 holds each case's outcome. A remote recording only posts to TestRail when it passes `--run`.
 
+An **API recording** has no video: the HTTP calls made during each step are the evidence (see
+[Recordings](recordings.md#api-recordings)). Start one from a file or from Gherkin text, then send the requests through
+Rasto, which logs each one under the current step and prints the real response:
+
+```bash
+rasto-remote record --api --steps $'@C201\nScenario: Log in\n  When I log in\n  Then I get a token' --subject shop-api --config staging
+rasto-remote request POST https://staging.example.com/api/login --json '{"user":"alice","password":"…"}'
+rasto-remote request GET https://staging.example.com/api/items --header "Authorization: Bearer …"
+rasto-remote next                                       # then pass | fail | blocked, as for a video
+```
+
+`request` takes `--header "Name: value"` (repeatable), `--data <text>` or `--json <json>`, and `--timeout <ms>` (30 s by
+default, 120 s at most). Only http and https; a URL with `user:password@` is refused (use an Authorization header).
+Redirects come back as they are. What is stored is redacted like a `.har` (credential headers and secret-looking
+fields and query values); the answer you get is not.
+
 Recordings and evidence, for scripts that check a run afterwards:
 
 ```bash
@@ -75,10 +91,12 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 
 | Route | Body or query | Does |
 |---|---|---|
-| `GET /status` | | What Rasto is doing: `view`, `recording`, `paused`, `case`, `step`, `results`, `saved`, `card`, `testrail` |
+| `GET /status` | | What Rasto is doing: `view`, `recording`, `api`, `paused`, `case`, `step`, `results`, `saved`, `card`, `testrail`, and during an API recording `calls` |
 | `GET /windows` | | The windows and screens it can record |
 | `GET /tabs` | | The tabs of the browser on the debugging port |
-| `POST /record` | `feature` (absolute path of a `.feature` or `.md`), `window` or `tab`, `subject?`, `config?`, `run?` | Queues the file and starts recording |
+| `POST /record` | `feature` (absolute path of a `.feature` or `.md`) or `steps` (Gherkin text), and `window`, `tab` or `api: true`; `subject?`, `config?`, `run?` | Queues the cases and starts recording; with `api: true` an API recording, at once, with no video |
+| `POST /request` | `method?` (GET), `url`, `headers?`, `body?` (text) or `json?`, `timeoutMs?` (30000, at most 120000) | During an API recording: performs the request, logs it under the current step, answers the real response: `status`, `statusText`, `headers`, `body` (cut at 64 KB: `truncated`), `bodySize`, `timeMs`, `failed` (4xx/5xx), `logged` (index, case, step). No response: `ok: false` with `error` |
+| `POST /exchange` | `request { method, url, headers?, body? }`, `response { status, statusText?, headers?, body? }` or `error`, `startedAt`, `timeMs` | During an API recording: logs a call made elsewhere (the [pytest plugin](pytest-bdd.md) does) under the current step |
 | `POST /control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done` or `stop` | What the hotkeys do |
 | `POST /note` | `text` | A note on the step on screen |
 | `GET /recordings` | `?limit=&filter=` (text, case id or `fail`) | Recent recordings: id, path, time, subject/config, cases with results |
@@ -90,7 +108,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 | `GET /tutorial/status` | `?job=` (default the latest) | Stage, progress 0-1, log tail, and the video, captions and chapters when done |
 | `POST /tutorial/cancel` | `job?` | Stops a running or queued job |
 
-`frames` and `evidence` read only recordings in the recordings folder and tutorials Rasto rendered. The bodies are the
+`frames` and `evidence` read only recordings in the recordings folder and tutorials Rasto rendered; `frames` refuses an
+API recording (it has no video). `/request` and `/exchange` are refused when no API recording runs; their bodies may
+be up to 1 MB each (bigger ones are stored cut, with a note). The bodies are the
 parameters of the matching [MCP tools](claude.md#mcp-tools).
 
 ## Another profile

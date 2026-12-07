@@ -1,6 +1,6 @@
 ---
 name: rasto-testing
-description: Record manual or agent-driven test runs with Rasto (a step-labelled video, step log, console and network evidence, TestRail results) and work with what they leave behind. Use when the user asks to "record this test", "record a run of this .feature", "test this with Rasto", "why did this test fail", "write a bug report from this recording", "what went wrong in the last run", or "is this video safe to share". Requires the Rasto app running with ⚙ Settings → Recording → Remote control on, and the rasto MCP tools.
+description: Record manual or agent-driven test runs with Rasto (a step-labelled video, step log, console and network evidence, TestRail results), or test an API with recorded HTTP calls as evidence, and work with what they leave behind. Use when the user asks to "record this test", "record a run of this .feature", "test this with Rasto", "test this API / endpoint with Rasto", "why did this test fail", "write a bug report from this recording", "what went wrong in the last run", or "is this video safe to share". Requires the Rasto app running with ⚙ Settings → Recording → Remote control on, and the rasto MCP tools.
 ---
 
 # Rasto testing
@@ -17,6 +17,8 @@ on ⚙ Settings → Recording → Remote control, then stop. Don't start a recor
 
 - **Record a test** (you perform it, or the user does while you narrate with notes): follow
   [references/recording.md](references/recording.md).
+- **Test an API** (no browser: requests sent through Rasto are the evidence): follow
+  [references/api-testing.md](references/api-testing.md).
 - **Find out why a test failed and draft a bug report**: follow [references/bug-reports.md](references/bug-reports.md).
 - **Check a video before it is shared**: follow [references/privacy-check.md](references/privacy-check.md).
 
@@ -25,13 +27,15 @@ on ⚙ Settings → Recording → Remote control, then stop. Don't start a recor
 | Tool | Use |
 |---|---|
 | `rasto_windows`, `rasto_tabs` | What can be recorded: window/screen titles, or tabs of the browser on Rasto's debugging port (headless works) |
-| `rasto_record` | Start: `feature` (`.feature` or `.md` guide), `window` or `tab`, optional `subject`, `config`, `run` (TestRail) |
+| `rasto_record` | Start: `feature` (`.feature` or `.md` guide) or `steps` (Gherkin text), and `window`, `tab` or `api: true`; optional `subject`, `config`, `run` (TestRail) |
+| `rasto_request` | API recording: send a request through Rasto, logged under the current step; returns the real response |
+| `rasto_exchange` | API recording: log a call you made yourself |
 | `rasto_note` | A one-line note on the step on screen: in the video, step log, report and TestRail |
 | `rasto_control` | `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done` (guides), `stop` |
 | `rasto_status` | Current case and step, results, the saved file, TestRail posting state |
 | `rasto_recordings` | Recent recordings (`limit`, `filter`: text, case id or `fail`) |
-| `rasto_evidence` | Per case and step of a recording: time in the video, result, notes, console errors, failed requests, clips, report path |
-| `rasto_frames` | JPEGs from a video or recording, `at` seconds, around a `step`, or `every` N seconds |
+| `rasto_evidence` | Per case and step of a recording: time, result, notes, console errors, failed requests (an API recording: its calls), clips, report path |
+| `rasto_frames` | JPEGs from a video or recording, `at` seconds, around a `step`, or `every` N seconds (not for API recordings) |
 
 ## Rules
 
