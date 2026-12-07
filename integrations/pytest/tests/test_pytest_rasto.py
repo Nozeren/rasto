@@ -191,6 +191,7 @@ def test_redirects_network_errors_big_binary_and_streamed_bodies(pytester, fake_
     assert "response" not in failure and failure["error"].startswith("ConnectionError")
     assert "/nothing-listens-here?[query removed]" in failure["error"] and "s3cret" not in failure["error"]
     assert "pw" not in failure["error"] and len(failure["error"]) <= 1000
+    assert failure["request"]["url"] == "http://bob:REDACTED@127.0.0.1:9/nothing-listens-here?token=s3cret"
     assert big["response"]["body"].startswith("x" * 1000)
     assert big["response"]["body"].endswith("[… truncated by pytest_rasto: 1500000 bytes in all]")
     assert binary["response"]["body"] == "[binary body, 1024 bytes, not captured]"

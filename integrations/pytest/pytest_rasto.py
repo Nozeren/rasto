@@ -330,10 +330,20 @@ def _error(error: BaseException, url: str | None = None) -> str:
     return message if len(message) <= _MAX_ERROR else message[: _MAX_ERROR - 1] + "…"
 
 
+def _url(url) -> str:
+    """The URL without the password of a ``user:password@`` part (Rasto redacts query and body secrets itself)."""
+    url = str(url)
+    parts = urllib.parse.urlsplit(url)
+    if parts.password is None:
+        return url
+    host = parts.netloc.rsplit("@", 1)[1]
+    return urllib.parse.urlunsplit(parts._replace(netloc=f"{parts.username}:REDACTED@{host}"))
+
+
 def _requests_request(prepared) -> dict:
     return {
         "method": prepared.method,
-        "url": prepared.url,
+        "url": _url(prepared.url),
         "headers": _headers(prepared.headers),
         "body": _body(prepared.body, prepared.headers.get("Content-Type")),
     }
@@ -354,7 +364,7 @@ def _httpx_request(request) -> dict:
         content = object()
     return {
         "method": request.method,
-        "url": str(request.url),
+        "url": _url(request.url),
         "headers": _headers(request.headers),
         "body": _body(content, request.headers.get("content-type")) if content != b"" else None,
     }
