@@ -196,6 +196,9 @@ check('multipart part names: filename first, unquoted, name*, unparseable masked
     part("form-data; name*=utf-8''pass%77ord", 'C-SECRET'),
     part('form-data; name="x;y"; name="token"', 'D-SECRET'),
     part('form-data; nonsense', 'E-SECRET'),
+    part('form-data; name="api key"', 'F-SECRET'),
+    part('form-data; name="user password"', 'G-SECRET'),
+    [`--${b}`, 'Content-Disposition: form-data; name="user"', 'Content-Disposition: form-data; name="password"', '', 'H-SECRET'].join('\r\n'),
     part('form-data; name="user"', 'bob'),
     `--${b}--`, '',
   ].join('\r\n');

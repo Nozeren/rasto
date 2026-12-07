@@ -122,11 +122,13 @@ const FORM_LIKE = /^[\w.%[\]~-]+=[^&\s]*(?:&[\w.%[\]~-]+=[^&\s]*)*$/;
 
 /**
  * The `name` of a multipart part, from its Content-Disposition: parameters split on `;` outside quotes, the one named
- * exactly `name` (quoted or not) or `name*` (RFC 5987, `utf-8''pass%77ord`). Null when it can't be told for sure.
+ * exactly `name` (quoted or not) or `name*` (RFC 5987, `utf-8''pass%77ord`); every one found. Null when it can't be
+ * told for sure: no Content-Disposition, more than one, an unclosed quote, a bad `name*`, or no name at all.
  */
-function partName(head: string): string | null {
-  const line = /^content-disposition:(.*)$/im.exec(head)?.[1];
-  if (line === undefined) return null;
+function partNames(head: string): string[] | null {
+  const lines = [...head.matchAll(/^content-disposition:(.*)$/gim)];
+  if (lines.length !== 1) return null;
+  const line = lines[0][1];
   const params: string[] = [];
   let current = '';
   let quoted = false;
@@ -166,7 +168,7 @@ function partName(head: string): string | null {
       }
     }
   }
-  return names.length ? names.join(' ') : null;
+  return names.length ? names : null;
 }
 
 /**
@@ -185,8 +187,9 @@ function redactMultipart(text: string, mimeType: string): string {
     const head = part.slice(0, split);
     const end = part.endsWith('\r\n') ? part.length - 2 : part.endsWith('\n') ? part.length - 1 : part.length;
     const content = part.slice(split, end);
-    const name = partName(head);
-    if (name === null || name.split(' ').some(isSecretParam)) return `${head}${REDACTED}${part.slice(end)}`;
+    const names = partNames(head);
+    // Each full name is checked, and the words of one with spaces in it too ("user password").
+    if (names === null || names.some((name) => isSecretParam(name) || name.split(/\s+/).some(isSecretParam))) return `${head}${REDACTED}${part.slice(end)}`;
     if (/[\0�]/.test(content)) return `${head}[binary, ${Buffer.byteLength(content)} bytes]${part.slice(end)}`;
     return part;
   }).join(`--${boundary}`);
