@@ -21,11 +21,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -288,20 +290,44 @@ def _body(data, content_type: str | None = None) -> str | None:
     return text
 
 
-def _headers(headers) -> dict[str, str]:
-    """Headers as one string per name (repeated ones joined with ", ")."""
+def _headers(headers) -> list[list[str]]:
+    """Headers as [name, value] pairs, a repeated one (Set-Cookie) once per value, as Rasto takes them."""
     if headers is None:
-        return {}
+        return []
     if hasattr(headers, "multi_items"):  # httpx
-        joined: dict[str, str] = {}
-        for name, value in headers.multi_items():
-            joined[name] = f"{joined[name]}, {value}" if name in joined else value
-        return joined
-    return {str(name): str(value) for name, value in headers.items()}
+        return [[str(name), str(value)] for name, value in headers.multi_items()]
+    return [[str(name), str(value)] for name, value in headers.items()]
 
 
-def _error(error: BaseException) -> str:
-    return f"{type(error).__name__}: {error}"
+def _requests_response_headers(response) -> list[list[str]]:
+    # requests folds repeated headers into one; urllib3's own (response.raw) keeps them apart.
+    raw = getattr(getattr(response, "raw", None), "headers", None)
+    if raw is not None and hasattr(raw, "getlist"):
+        try:
+            return [[str(name), str(value)] for name in dict.fromkeys(raw.keys()) for value in raw.getlist(name)]
+        except Exception:
+            pass
+    return _headers(response.headers)
+
+
+_URL = re.compile(r"(?P<start>[a-z][a-z0-9+.-]*://)(?P<user>[^\s/@'\"]+@)?(?P<rest>[^\s?#'\"]*)(?P<query>\?(?!\[query removed\])[^\s#'\"]*)?", re.I)
+_MAX_ERROR = 1000
+
+
+def _error(error: BaseException, url: str | None = None) -> str:
+    """The exception's type and message, without what may hold secrets: query strings (``?token=…``) and user:password
+    in URLs, whether the message has the whole URL or, like urllib3, only its path. Host, path and the kind of error
+    stay, and it is capped at about 1 KB."""
+    message = f"{type(error).__name__}: {error}"
+    if url:
+        parts = urllib.parse.urlsplit(str(url))
+        if parts.username or parts.password:
+            message = message.replace(parts.netloc, parts.netloc.rsplit("@", 1)[1])
+        if parts.query:
+            message = message.replace("?" + parts.query, "?[query removed]")
+    # Any other URL in the message (a redirect's target, a proxy): no user:password, no query.
+    message = _URL.sub(lambda m: m["start"] + m["rest"] + ("?[query removed]" if m["query"] else ""), message)
+    return message if len(message) <= _MAX_ERROR else message[: _MAX_ERROR - 1] + "…"
 
 
 def _requests_request(prepared) -> dict:
@@ -317,7 +343,8 @@ def _requests_response(response) -> dict:
     # A streamed response (stream=True) the test hasn't read yet is left for the test to read.
     content = response._content if response._content is not False else None
     body = _body(content, response.headers.get("Content-Type")) if content is not None else "[streamed body, not captured]"
-    return {"status": response.status_code, "headers": _headers(response.headers), "body": body}
+    return {"status": response.status_code, "statusText": response.reason or "",
+            "headers": _requests_response_headers(response), "body": body}
 
 
 def _httpx_request(request) -> dict:
@@ -339,7 +366,8 @@ def _httpx_response(response) -> dict:
         body = _body(content, response.headers.get("content-type"))
     except Exception:  # httpx.ResponseNotRead: stream=True and not read yet
         body = "[streamed body, not captured]"
-    return {"status": response.status_code, "headers": _headers(response.headers), "body": body}
+    return {"status": response.status_code, "statusText": response.reason_phrase or "",
+            "headers": _headers(response.headers), "body": body}
 
 
 def _elapsed_ms(response) -> float:
@@ -408,7 +436,7 @@ class _Capture:
                 except Exception as error:
                     capture._send([{
                         "request": _requests_request(request), "startedAt": _iso(started),
-                        "timeMs": round((time.perf_counter() - clock) * 1000, 1), "error": _error(error),
+                        "timeMs": round((time.perf_counter() - clock) * 1000, 1), "error": _error(error, request.url),
                     }])
                     raise
                 finally:
@@ -434,7 +462,7 @@ class _Capture:
                 total = (time.perf_counter() - clock) * 1000
                 if error is not None:
                     return [{"request": _httpx_request(request), "startedAt": _iso(started), "timeMs": round(total, 1),
-                             "error": _error(error)}]
+                             "error": _error(error, str(request.url))}]
                 hops = [*(response.history or []), response]
                 return _exchanges(hops, started, total, _httpx_request, _httpx_response)
 

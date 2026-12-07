@@ -80,7 +80,9 @@ plugin decides before the first step, so the right kind of recording starts:
   calls made by fixtures cleaning up afterwards aren't part of it.
 - A call that followed redirects is logged as one exchange per hop.
 - Rasto redacts secrets (authorization, cookies, tokens, passwords, card fields) before it stores anything; the plugin
-  sends the calls only to Rasto on 127.0.0.1.
+  sends the calls only to Rasto on 127.0.0.1. The error text of a failed call is cleaned before it leaves the test too:
+  query strings and user:password are taken out of any URL in it (host, path and the kind of error stay), and it is
+  cut at 1 KB.
 
 What it leaves, next to your video recordings and numbered the same way: the step log (`.json`, `kind: "api"`, each
 step with its calls), a `.har` with all of them, and the `.html` report, which opens on the failing step and its calls.

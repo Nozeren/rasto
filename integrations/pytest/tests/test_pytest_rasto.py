@@ -106,11 +106,13 @@ def test_a_scenario_without_a_page_is_an_api_recording_with_its_calls_under_thei
     get, post = recording["exchanges"]
     assert get["step"] == 2 and post["step"] == 3
     assert get["request"]["method"] == "GET" and get["request"]["url"].endswith("/json")
-    assert get["request"]["headers"]["Authorization"] == "Bearer s3cret"  # Rasto redacts it, not the plugin
+    assert ["Authorization", "Bearer s3cret"] in get["request"]["headers"]  # Rasto redacts it, not the plugin
     assert get["request"]["body"] is None
     assert get["response"]["status"] == 200
     assert get["response"]["body"] == '{"hello": "world"}'
-    assert get["response"]["headers"]["Content-Type"] == "application/json"
+    assert ["Content-Type", "application/json"] in get["response"]["headers"]
+    assert [value for name, value in get["response"]["headers"] if name == "Set-Cookie"] == ["a=1", "b=2"]
+    assert get["response"]["statusText"] == "OK"
     assert get["startedAt"].endswith("Z") and get["timeMs"] >= 0 and "error" not in get
     assert post["request"]["method"] == "POST" and post["request"]["body"] == '{"text": "hi"}'
     assert post["response"]["status"] == 201 and post["response"]["body"] == '{"text": "hi"}'
@@ -174,7 +176,7 @@ def test_redirects_network_errors_big_binary_and_streamed_bodies(pytester, fake_
         def edges(server):
             assert requests.get(server + "/redirect").json() == {"hello": "world"}
             with pytest.raises(requests.ConnectionError):
-                requests.get("http://127.0.0.1:9/nothing-listens-here", timeout=2)
+                requests.get("http://bob:pw@127.0.0.1:9/nothing-listens-here?token=s3cret", timeout=2)
             assert len(requests.get(server + "/big").text) == 1_500_000
             assert len(requests.get(server + "/binary").content) == 1024
             streamed = requests.get(server + "/big", stream=True)
@@ -187,6 +189,8 @@ def test_redirects_network_errors_big_binary_and_streamed_bodies(pytester, fake_
     assert final["response"]["status"] == 200 and final["request"]["url"].endswith("/json")
     assert final["startedAt"] >= redirect["startedAt"]
     assert "response" not in failure and failure["error"].startswith("ConnectionError")
+    assert "/nothing-listens-here?[query removed]" in failure["error"] and "s3cret" not in failure["error"]
+    assert "pw" not in failure["error"] and len(failure["error"]) <= 1000
     assert big["response"]["body"].startswith("x" * 1000)
     assert big["response"]["body"].endswith("[… truncated by pytest_rasto: 1500000 bytes in all]")
     assert binary["response"]["body"] == "[binary body, 1024 bytes, not captured]"
@@ -210,7 +214,7 @@ def test_httpx_sync_and_async(pytester, fake_rasto):
                 with client.stream("GET", server + "/big") as streamed:
                     assert sum(len(chunk) for chunk in streamed.iter_bytes()) == 1_500_000
             with pytest.raises(httpx.ConnectError):
-                httpx.get("http://127.0.0.1:9/nothing")
+                httpx.get("http://127.0.0.1:9/nothing?key=s3cret")
         @when("I call with httpx asynchronously")
         def async_call(server):
             async def calls():
@@ -222,9 +226,9 @@ def test_httpx_sync_and_async(pytester, fake_rasto):
     result.assert_outcomes(passed=1)
     redirect, final, streamed, failure, *concurrent = fake_rasto.exchanges()
     assert (redirect["response"]["status"], final["response"]["status"]) == (302, 200)
-    assert final["response"]["headers"]["set-cookie"] == "a=1, b=2"
+    assert [value for name, value in final["response"]["headers"] if name == "set-cookie"] == ["a=1", "b=2"]
     assert streamed["response"]["body"] == "[streamed body, not captured]"
-    assert failure["error"].startswith("ConnectError") and failure["step"] == 1
+    assert failure["error"].startswith("ConnectError") and failure["step"] == 1 and "s3cret" not in failure["error"]
     assert sorted((e["request"]["method"], e["response"]["status"], e["step"]) for e in concurrent) == [
         ("GET", 200, 2), ("POST", 201, 2)]
     slow = next(e for e in concurrent if e["request"]["method"] == "GET")
@@ -324,3 +328,18 @@ def test_a_page_opened_behind_the_steps_back_stays_an_api_recording(pytester, fa
     [recording] = fake_rasto.recordings
     assert recording["body"]["api"] is True and len(recording["exchanges"]) == 1
     assert "it stays an API recording (no video)" in result.stderr.str()
+
+
+def test_error_text_keeps_host_path_and_kind_but_not_secrets():
+    import pytest_rasto
+    url = "https://bob:pw@api.example/v1/users?token=s3cret&page=2"
+    message = ("HTTPSConnectionPool(host='api.example', port=443): Max retries exceeded with url: "
+               "/v1/users?token=s3cret&page=2 (Caused by NameResolutionError) while redirected to "
+               "https://other.example/login?session=abc")
+    text = pytest_rasto._error(ConnectionError(message), url)
+    assert text.startswith("ConnectionError: HTTPSConnectionPool(host='api.example', port=443)")
+    assert "/v1/users?[query removed] (Caused by NameResolutionError)" in text
+    assert "https://other.example/login?[query removed]" in text
+    assert "s3cret" not in text and "session=abc" not in text
+    assert pytest_rasto._error(OSError(f"at {url}"), url) == "OSError: at https://api.example/v1/users?[query removed]"
+    assert len(pytest_rasto._error(OSError("x" * 5000))) == 1000

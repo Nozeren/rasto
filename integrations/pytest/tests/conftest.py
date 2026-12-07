@@ -3,6 +3,7 @@ A fake Rasto for the plugin's tests: its remote-control API on a random port, ke
 a user-data folder with the remote.json that points the plugin at it. Nothing else is needed (no Electron, no browser).
 """
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 pytest_plugins = ["pytester"]
 
 PLUGIN_FOLDER = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN_FOLDER))  # for tests that use the plugin's helpers directly
 TOKEN = "test-token"
 
 
