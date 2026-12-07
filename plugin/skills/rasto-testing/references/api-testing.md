@@ -10,7 +10,8 @@ to test a backend, an endpoint or a service, with or without a `.feature`.
 - **The recording starts ON step 1** of the first case. A request you send right after `rasto_record` belongs to
   step 1, so write step 1 so it can take a call: "Given I am signed in" (the login call), "Given a note exists" (the
   create call). Don't make step 1 something nothing is sent for.
-- A call is filed under the step that was current **when it was sent**.
+- A call is filed under the step that was current **when it was sent**. Any step can take calls, or none (a
+  "Then …" step may only judge what came back). A one-step case is fine.
 - `rasto_control next` moves to the next step of the same case. It refuses on the last step.
 - `pass`, `fail` and `blocked` **close the case at the step it is on** and start the next case on its step 1. So fail
   on the step where it broke: send the call, see it is wrong, `rasto_note` why, then `fail`. Do not `next` first, or
@@ -28,7 +29,9 @@ to test a backend, an endpoint or a service, with or without a `.feature`.
    when the user gave them.
 3. Per step: `rasto_note` what it checks, send its calls with `rasto_request`, judge the response, then `next`, or
    close the case.
-4. After the last case: `rasto_evidence` (no arguments: the latest) and report per case.
+4. After the last case: `rasto_evidence` (no arguments: the latest) and report per case. The useful part is
+   `cases[].result` and `cases[].steps[]` (`notes`, `calls[]` with `status`, `expected`, `failed` and the cut,
+   redacted bodies). Quote bodies from there in a bug report.
 
 ## Sending requests
 
@@ -36,6 +39,8 @@ to test a backend, an endpoint or a service, with or without a `.feature`.
 you the real response: `status`, `headers`, `body` (cut at 64 KB, `truncated`), `bodySize`, `timeMs`, `failed`,
 `logged { index, case, step }`. `ok: false` with `error` means there was no response.
 
+- **Always pass `expect`**, also on the happy path (`expect: 201` for a create, `200` for a read), so the report
+  shows each check: "expected 201 ✓".
 - **Negative tests:** pass `expect` with the status you expect (`404`, or a list such as `[200, 204]`). `failed` then
   means "not what was expected": a 404 with `expect: 404` is not a failure. The evidence and the report show
   "expected 404 ✓". Without `expect`, any 4xx / 5xx is `failed`.
