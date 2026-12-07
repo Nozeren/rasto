@@ -170,7 +170,7 @@ function cliWords(answer) {
 }
 
 /** Lowering privacy is allowed in a dialog Rasto shows (not here): say where to look while the request waits. */
-const confirmHint = (what) => process.stderr.write(`Confirm in the Rasto dialog: ${what} (Cancel or no answer in 60 s: not done)…\n`);
+const confirmHint = (what) => process.stderr.write(`Rasto asks you in its confirm window: ${what}. Click Allow there (keys do nothing; Escape or no answer in 60 s: not done)…\n`);
 
 function option(args, name) {
   const index = args.indexOf(`--${name}`);

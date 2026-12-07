@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>Rasto: allow lowering privacy?</title>
+  <link rel="stylesheet" href="confirm.css">
+</head>
+<body>
+  <h1>Allow Rasto to <span id="what"></span>?</h1>
+  <p>Asked by: <span id="who"></span>.</p>
+  <p class="muted">Only allow it if you asked for it. Click Allow with the mouse; Escape cancels. Without an answer it is
+    cancelled in <span id="seconds"></span> s.</p>
+  <div class="buttons">
+    <button id="cancel" type="button" tabindex="-1">Cancel</button>
+    <button id="allow" type="button" tabindex="-1" disabled>Allow</button>
+  </div>
+  <script src="confirm.js"></script>
+</body>
+</html>

@@ -18,6 +18,7 @@ import { parseGuide } from './guide';
 import { baseName, guideToken, isGuideRun, listHistory, NetworkSummary, nextSeq, outputFolder, readHarRequests, RecordingMeta, writeChapters, writeStepLog } from './output';
 import { remoteInfoPath, removeStaleRemoteInfo, ensureRemoteInfo, startRemote, stopRemote } from './remote';
 import { ffmpegPath } from './compress';
+import { confirmInWindow } from './confirm';
 import { dialogText, suspiciousWindowText } from './dialogtext';
 import { postRun, SavedRecording } from './report';
 import { startScreencast, stopScreencast, tabThumbnail } from './screencast';
@@ -1184,32 +1185,15 @@ const CONFIRM_TIMEOUT_MS = Math.min(60_000, Number(process.env.RASTO_CONFIRM_TIM
 let confirming: { what: string; who: string; since: string } | null = null;
 let confirmQueue: Promise<unknown> = Promise.resolve();
 
-/** Asks the person to allow one change; Cancel is the default, and no answer in time is a no. One dialog at a time. */
+/** Asks the person to allow one change in Rasto's confirm window; no answer in time is a no. One at a time. */
 function askPerson(what: string, who: string): Promise<{ ok: true } | { ok: false; error: 'declined' | 'timed out' }> {
   const asked = confirmQueue.then(async () => {
-    const abort = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      abort.abort();
-    }, CONFIRM_TIMEOUT_MS);
     confirming = { what, who, since: new Date().toISOString() };
     try {
-      const { response } = await dialog.showMessageBox({
-        type: 'warning',
-        title: 'Rasto: allow lowering privacy?',
-        message: `Allow Rasto to ${what}?`,
-        detail: `Asked by: ${who}.\n\nOnly allow it if you asked for it. Without an answer it is cancelled in ${Math.round(CONFIRM_TIMEOUT_MS / 1000)} s.`,
-        buttons: ['Cancel', 'Allow'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-        signal: abort.signal,
-      });
-      if (timedOut) return { ok: false as const, error: 'timed out' as const };
-      return response === 1 ? { ok: true as const } : { ok: false as const, error: 'declined' as const };
+      // Rasto's own window, not a system dialog: never takes focus, no key but Escape works, Allow must be clicked.
+      const answer = await confirmInWindow(what, who, CONFIRM_TIMEOUT_MS);
+      return answer === 'allowed' ? { ok: true as const } : { ok: false as const, error: answer };
     } finally {
-      clearTimeout(timer);
       confirming = null;
     }
   });
