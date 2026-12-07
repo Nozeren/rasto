@@ -82,13 +82,13 @@ Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional par
 | `rasto_windows` | | The windows and screens Rasto can record |
 | `rasto_tabs` | | The tabs of the browser on the debugging port |
 | `rasto_record` | `feature` or `steps`, `window?`, `tab?` or `api?`, `subject?`, `config?`, `run?` | Records a `.feature`, a `.md` guide or Gherkin text in the window or tab whose title (or URL) contains the text, or with `api: true` as an API recording (no video); `run` posts the results to that TestRail run |
-| `rasto_request` | `method?`, `url`, `headers?`, `body?` or `json?`, `timeoutMs?` | During an API recording: sends the request, logs it (redacted) under the current step, answers the real response (body cut at 64 KB) |
+| `rasto_request` | `method?`, `url`, `headers?`, `body?` or `json?`, `timeoutMs?`, `expect?` | During an API recording: sends the request, logs it (redacted) under the step current when sent, answers the real response (body cut at 64 KB). With `expect` (e.g. 404), `failed` means "not that status" |
 | `rasto_exchange` | `request`, `response` or `error`, `startedAt`, `timeMs` | During an API recording: logs a call made with another client |
-| `rasto_control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done`, `stop` | What the hotkeys do |
-| `rasto_note` | `text` | A note on the step on screen: what it is checking, or why it failed |
+| `rasto_control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done`, `stop` | What the hotkeys do. During an API recording it answers in short: `{ ok, case, step, stepIndex, steps, result?, ended? }` |
+| `rasto_note` | `text` | A note on the step on screen: what it is checking, or why it failed (in short during an API recording, like `rasto_control`) |
 | `rasto_status` | | What Rasto is doing: view, case, step, results, saved file, TestRail outcome |
 | `rasto_recordings` | `limit?` (20), `filter?` (text, case id or `fail`) | Recent recordings, as History lists them |
-| `rasto_evidence` | `recording?` (id or path, default the latest), `case?` | Per step: time, result, notes, console errors and warnings, failed requests, clips, report path; for an API recording each step's calls, failed ones flagged |
+| `rasto_evidence` | `recording?` (id or path, default the latest), `case?` | Per step: time, result, notes, console errors and warnings, failed requests, clips, report path; for an API recording each step's calls (failed ones flagged, `expected` when sent with `expect`) with the first 2 KB of their request and response bodies |
 | `rasto_frames` | `video?` or `recording?`; `at?` (seconds[]), `every?` with `from?`/`to?`, or `step?` (`{ case, step }`); `width?` (960) | JPEG frames to look at, each with its time; at most 60 a call (200 at width ≤ 480), then `next.from`. Not for API recordings |
 | `rasto_tutorial_schema` | | The `script.json` format and an example |
 | `rasto_tutorial_check` | `script`, `baseUrl?`, `strict?` (true) | A dry run with a screenshot after each step |

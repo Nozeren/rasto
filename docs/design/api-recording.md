@@ -85,3 +85,21 @@ pass/fail and a reason, then `rasto_evidence` for the summary or a bug report dr
   runs, `calls { step, total }`. `pause` is refused in an API recording.
 - Rumo: the step log, `.har` and report are sent, but Rumo attaches only files the step log names (clips, `video`), so
   an API run's results arrive without attachments until Rumo learns to attach them.
+
+### Fix round 1 (after review 1 and the blind skill test)
+
+- Main separates the run (`apiRun`, while the window records) from its calls waiting to be saved (`unsavedApi`). The
+  window ends the run when it stops (`api-end`); a crash ends it at once and writes `NN_api-unsaved.har`. Only a
+  running recording holds the window open or lets `/request` and `/exchange` in. Stopping aborts calls in flight.
+- A call is filed under the step current when it was sent (from `startedAt`), not when its answer came.
+- `rasto_request` / `/exchange` take `expect` (a status or a list): stored on the exchange (`_expect` in the .har,
+  `expect` in the step log), and `failed` means "not one of these". The report shows "expected 404 ✓".
+- `rasto_evidence` on an API recording gives each call's request and response body, as stored, cut at 2 KB with
+  `requestBodyCut` / `responseBodyCut`.
+- Untagged scenarios are `S1`, `S2`… (their order in the feature) instead of all being `CASE`; this applies to video
+  recordings too.
+- During an API recording `rasto_control` and `rasto_note` answer `{ ok, case, step, stepIndex, steps, result?,
+  ended? }`; `rasto_status` is unchanged.
+- `/exchange` keeps the first 100 headers (always those redaction reads) with an `x-rasto-note` instead of refusing.
+- A response whose body times out keeps its status and headers, with `error`; `bodySize` is the Content-Length when
+  the body was cut.

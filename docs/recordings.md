@@ -141,13 +141,32 @@ It is named like any recording and leaves:
                   "status": 404, "ms": 31, "failed": true }] }
 ```
 
-Times are from the start of the recording. A call fails when its status is 400 or more, or when there was no response
-(`status` 0 and an `error`). Secrets are masked before anything is stored, with the `.har` rules: credential headers
-(Authorization, Cookie, API keys, any header named like a token or session), a user and password in a URL, and values
-whose name looks like a password, token, secret or key (`key`, `api_key`, `sig`, `client_secret`…) in query strings,
-form and JSON bodies (also in a body cut at 1 MB) and error messages, plus an OAuth `code` in query strings and form
-bodies. ⚙ Settings → Browser → Secrets ("Keep cookies, tokens and passwords") turns that off, as for a `.har`.
+Times are from the start of the recording; a call is under the step that was current when it was sent. A call fails
+when its status is 400 or more, or when there was no response (`status` 0 and an `error`) or its body didn't finish.
+A call sent with `expect` (a negative test, `expect: 404`) fails when its status isn't one of those instead; the log
+keeps `"expect": [404]` and the report shows "expected 404 ✓". Scenarios without a `@C` tag are named `S1`, `S2`… by
+their order in the feature.
+
+Secrets are masked before anything is stored, with the `.har` rules:
+
+- credential headers: Authorization, Cookie, API keys, and any header whose name has authorization, token, secret,
+  session, cookie or api-key in it (`X-Authorization`, `X-Forwarded-Authorization`…);
+- a user and password in a URL;
+- values, or arrays of values, whose name looks like a password, token, secret or key (`key`, `api_key`, `sig`,
+  `client_secret`…) in query strings, `#k=v` fragments (OAuth implicit tokens, also in a `Location`), form,
+  multipart and JSON bodies (also in a body cut at 1 MB, and with `\u`-escaped names) and error messages;
+- an OAuth `code` in query strings and form bodies;
+- whole: a multipart part whose name can't be read for sure, and an `application/jwt` body. Binary multipart parts
+  are kept as their size only. A body with no type, or `text/plain` / `octet-stream`, is checked as a form,
+  multipart or JSON rather than kept as it is.
+
+⚙ Settings → Browser → Secrets ("Keep cookies, tokens and passwords") turns that off, as for a `.har`.
+
+If saving fails, the Done screen offers Try again; the calls are kept until the next recording starts or Rasto quits.
+If the window crashes during an API recording, its calls so far are saved as `NN_api-unsaved.har` in the output
+folder (there are no steps left to put them under).
 
 History shows it with an **API** pill and the calls under each step. Posting to TestRail attaches the step log, the
-`.har` and the report (no clips); the result's comment lists each step's calls. Sending to Rumo sends the step log with
-the `.har` and the report.
+`.har` and the report (no clips); the result's comment lists each step's calls. Sending to Rumo sends the results; Rumo
+attaches only the files the step log names, and an API step log names none, so the step log, the `.har` and the report
+stay with the recording.

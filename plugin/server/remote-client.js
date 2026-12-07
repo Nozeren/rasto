@@ -62,7 +62,7 @@ module.exports = {
   tabs: () => request('GET', '/tabs'),
   record: ({ feature, steps, api, window, tab, subject, config, run }) =>
     request('POST', '/record', { feature: feature ? path.resolve(feature) : undefined, steps, api, window, tab, subject, config, run }),
-  request: ({ method, url, headers, body, json, timeoutMs }) => request('POST', '/request', { method, url, headers, body, json, timeoutMs }),
+  request: ({ method, url, headers, body, json, timeoutMs, expect }) => request('POST', '/request', { method, url, headers, body, json, timeoutMs, expect }),
   exchange: (exchange) => request('POST', '/exchange', exchange),
   control: (action) => request('POST', '/control', { action }),
   note: (text) => request('POST', '/note', { text }),

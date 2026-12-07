@@ -28,13 +28,13 @@ on ⚙ Settings → Recording → Remote control, then stop. Don't start a recor
 |---|---|
 | `rasto_windows`, `rasto_tabs` | What can be recorded: window/screen titles, or tabs of the browser on Rasto's debugging port (headless works) |
 | `rasto_record` | Start: `feature` (`.feature` or `.md` guide) or `steps` (Gherkin text), and `window`, `tab` or `api: true`; optional `subject`, `config`, `run` (TestRail) |
-| `rasto_request` | API recording: send a request through Rasto, logged under the current step; returns the real response |
+| `rasto_request` | API recording: send a request through Rasto, logged under the step current when sent; returns the real response; `expect` a status for negative tests |
 | `rasto_exchange` | API recording: log a call you made yourself |
 | `rasto_note` | A one-line note on the step on screen: in the video, step log, report and TestRail |
 | `rasto_control` | `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done` (guides), `stop` |
 | `rasto_status` | Current case and step, results, the saved file, TestRail posting state |
 | `rasto_recordings` | Recent recordings (`limit`, `filter`: text, case id or `fail`) |
-| `rasto_evidence` | Per case and step of a recording: time, result, notes, console errors, failed requests (an API recording: its calls), clips, report path |
+| `rasto_evidence` | Per case and step of a recording: time, result, notes, console errors, failed requests (an API recording: its calls with the start of their bodies), clips, report path |
 | `rasto_frames` | JPEGs from a video or recording, `at` seconds, around a `step`, or `every` N seconds (not for API recordings) |
 
 ## Rules

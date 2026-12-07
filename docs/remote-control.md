@@ -59,8 +59,9 @@ rasto-remote request GET https://staging.example.com/api/items --header "Authori
 rasto-remote next                                       # then pass | fail | blocked, as for a video
 ```
 
-`request` takes `--header "Name: value"` (repeatable), `--data <text>` or `--json <json>`, and `--timeout <ms>` (30 s by
-default, 120 s at most). Only http and https; a URL with `user:password@` is refused (use an Authorization header).
+`request` takes `--header "Name: value"` (repeatable), `--data <text>` or `--json <json>`, `--timeout <ms>` (30 s by
+default, 120 s at most) and `--expect <status>[,<status>…]` (a negative test: `--expect 404` makes a 404 not a
+failure). Only http and https; a URL with `user:password@` is refused (use an Authorization header).
 Redirects come back as they are. What is stored is redacted like a `.har` (credential headers and secret-looking
 fields and query values); the answer you get is not.
 
@@ -95,8 +96,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 | `GET /windows` | | The windows and screens it can record |
 | `GET /tabs` | | The tabs of the browser on the debugging port |
 | `POST /record` | `feature` (absolute path of a `.feature` or `.md`) or `steps` (Gherkin text), and `window`, `tab` or `api: true`; `subject?`, `config?`, `run?` | Queues the cases and starts recording; with `api: true` an API recording, at once, with no video |
-| `POST /request` | `method?` (GET), `url`, `headers?`, `body?` (text) or `json?`, `timeoutMs?` (30000, at most 120000) | During an API recording: performs the request, logs it under the current step, answers the real response: `status`, `statusText`, `headers`, `body` (cut at 64 KB: `truncated`), `bodySize`, `timeMs`, `failed` (4xx/5xx), `logged` (index, case, step). No response: `ok: false` with `error` |
-| `POST /exchange` | `request { method, url, headers?, body? }`, `response { status, statusText?, headers?, body? }` or `error`, `startedAt`, `timeMs` | During an API recording: logs a call made elsewhere (the [pytest plugin](pytest-bdd.md) does) under the current step |
+| `POST /request` | `method?` (GET), `url`, `headers?`, `body?` (text) or `json?`, `timeoutMs?` (30000, at most 120000), `expect?` (a status or a list) | During an API recording: performs the request, logs it under the step current when it was sent, answers the real response: `status`, `statusText`, `headers`, `body` (cut at 64 KB: `truncated`), `bodySize`, `timeMs`, `failed` (4xx/5xx, or with `expect` a status not in it), `expected`, `logged` (index, case, step). No response: `ok: false` with `error`; a body that didn't finish keeps `status` and `headers`, with `error` |
+| `POST /exchange` | `request { method, url, headers?, body? }`, `response { status, statusText?, headers?, body? }` or `error`, `startedAt`, `timeMs`, `expect?` | During an API recording: logs a call made elsewhere (the [pytest plugin](pytest-bdd.md) does) under the step current at `startedAt`. Over 100 headers, the first 100 are kept (and always the ones redaction reads, like Content-Type) with a note |
 | `POST /control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done` or `stop` | What the hotkeys do |
 | `POST /note` | `text` | A note on the step on screen |
 | `GET /recordings` | `?limit=&filter=` (text, case id or `fail`) | Recent recordings: id, path, time, subject/config, cases with results |
@@ -109,8 +110,10 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 | `POST /tutorial/cancel` | `job?` | Stops a running or queued job |
 
 `frames` and `evidence` read only recordings in the recordings folder and tutorials Rasto rendered; `frames` refuses an
-API recording (it has no video). `/request` and `/exchange` are refused when no API recording runs; their bodies may
-be up to 1 MB each (bigger ones are stored cut, with a note). The bodies are the
+API recording (it has no video). `/request` and `/exchange` are refused when no API recording runs, also once it is
+stopped or its window has crashed; stopping aborts the `/request` calls still in flight. `/request` refuses a request
+body over 1 MB; `/exchange` stores bodies over 1 MB cut, with a note. During an API recording `/control` and `/note`
+answer in short: `{ ok, case, step, stepIndex, steps, result?, ended? }` (`/status` has the rest). The bodies are the
 parameters of the matching [MCP tools](claude.md#mcp-tools).
 
 ## Another profile
