@@ -6,6 +6,8 @@
  *   rasto-remote windows
  *   rasto-remote tabs
  *   rasto-remote record <file.feature | guide.md> (--window <title> | --tab <title or URL>) [--subject <name>] [--config <name>] [--run <R100>]
+ *   rasto-remote record (<file.feature> | --steps "<Gherkin>") --api      (an API recording: no video)
+ *   rasto-remote request <METHOD> <url> [--header k:v]… [--data <body> | --json <json>] [--timeout <ms>]
  *   rasto-remote next | previous | pause | pass | fail | blocked | done | stop     (done ends a guide)
  *   rasto-remote tutorial schema | check <script.json> | render <script.json> | status [job]
  *   rasto-remote frames | recordings | evidence …
@@ -21,6 +23,11 @@ const USAGE = `Usage:
                                    (--run: post the results, clips and logs to that TestRail run once saved)
   rasto-remote next | previous | pause | pass | fail | blocked | done | stop     (done ends a guide)
   rasto-remote note <text>         (a note on the step on screen: in the video, step log, report and TestRail)
+
+API recordings (no video: the HTTP calls of each step are the evidence):
+  rasto-remote record (<file.feature> | --steps "<Gherkin text>") --api [--subject <name>] [--config <name>] [--run <R100>]
+  rasto-remote request <METHOD> <url> [--header "Name: value"]… [--data <body> | --json <json>] [--timeout <ms>]
+                                   (performed by Rasto, logged under the current step; prints the real response)
 
 Tutorials (a script.json rendered to a narrated video, inside Rasto):
   rasto-remote tutorial schema                       (the script.json format and an example)
@@ -53,8 +60,26 @@ function run(args) {
   if (command === 'tabs') return rasto.tabs();
   if (ACTIONS.includes(command)) return rasto.control(command);
   if (command === 'note' && rest.length) return rasto.note(rest.join(' '));
-  if (command === 'record' && rest[0] && (option(rest, 'window') || option(rest, 'tab'))) {
-    return rasto.record({ feature: rest[0], window: option(rest, 'window'), tab: option(rest, 'tab'), subject: option(rest, 'subject'), config: option(rest, 'config'), run: option(rest, 'run') });
+  const feature = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
+  const api = rest.includes('--api');
+  if (command === 'record' && (feature || option(rest, 'steps')) && (api || option(rest, 'window') || option(rest, 'tab'))) {
+    return rasto.record({
+      feature,
+      steps: option(rest, 'steps'),
+      api: api || undefined,
+      window: option(rest, 'window'),
+      tab: option(rest, 'tab'),
+      subject: option(rest, 'subject'),
+      config: option(rest, 'config'),
+      run: option(rest, 'run'),
+    });
+  }
+  if (command === 'request' && rest[0] && rest[1] && !rest[1].startsWith('--')) {
+    try {
+      return request(rest);
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
   if (command === 'tutorial') return tutorial(rest);
   if (command === 'recordings') return rasto.recordings({ limit: option(rest, 'limit') && Number(option(rest, 'limit')), filter: option(rest, 'filter') });
@@ -74,6 +99,29 @@ function run(args) {
     });
   }
   return null;
+}
+
+/** request <METHOD> <url> [--header k:v]… [--data <body> | --json <json>] [--timeout <ms>] */
+function request([method, url, ...rest]) {
+  const headers = {};
+  rest.forEach((arg, i) => {
+    if (arg !== '--header' && arg !== '-H') return;
+    const value = rest[i + 1] ?? '';
+    const colon = value.indexOf(':');
+    if (colon < 1) throw new Error(`--header needs "Name: value", got "${value}"`);
+    headers[value.slice(0, colon).trim()] = value.slice(colon + 1).trim();
+  });
+  const json = option(rest, 'json');
+  let parsed;
+  if (json !== undefined) {
+    try {
+      parsed = JSON.parse(json);
+    } catch (error) {
+      throw new Error(`--json is not valid JSON: ${error.message}`);
+    }
+  }
+  const timeout = option(rest, 'timeout');
+  return rasto.request({ method: method.toUpperCase(), url, headers, body: option(rest, 'data'), json: parsed, timeoutMs: timeout ? Number(timeout) : undefined });
 }
 
 function tutorial([sub, ...rest]) {

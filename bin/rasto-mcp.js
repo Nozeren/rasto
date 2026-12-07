@@ -24,21 +24,65 @@ const TOOLS = [
   {
     name: 'rasto_record',
     description:
-      'Starts recording a .feature file or a .md guide: every Scenario (every Examples row) is queued, and the first ' +
-      'window or screen whose title contains `window` (or the first browser tab whose title or URL contains `tab`) ' +
-      'is recorded, with the current step burned into the video. A tab needs no screen and starts at once (no ' +
-      'countdown, no HUD). Then drive it with rasto_control.',
+      'Starts recording a .feature file or a .md guide (or `steps`: Gherkin text): every Scenario (every Examples ' +
+      'row) is queued, and the first window or screen whose title contains `window` (or the first browser tab whose ' +
+      'title or URL contains `tab`) is recorded, with the current step burned into the video. A tab needs no screen ' +
+      'and starts at once (no countdown, no HUD). With `api: true` instead of window/tab it is an API recording: no ' +
+      'video, it starts at once, and every request you send with rasto_request is logged under the current step ' +
+      '(the evidence of a backend test). Then drive it with rasto_control.',
     inputSchema: {
       type: 'object',
       properties: {
         feature: { type: 'string', description: 'Path to a .feature file, or a .md guide (# title + numbered steps)' },
+        steps: { type: 'string', description: 'Instead of feature: Gherkin text, a Feature/Scenario or plain Given/When/Then lines (a @C123 tag above a Scenario names its case)' },
+        api: { type: 'boolean', description: 'An API recording (no video, no window or tab): send its requests with rasto_request' },
         window: { type: 'string', description: 'Part of the window or screen title to record, e.g. "Chromium"' },
         tab: { type: 'string', description: 'Instead of window: part of a browser tab title or URL (see rasto_tabs), e.g. "localhost:3000"' },
         subject: { type: 'string', description: 'Output subject folder (optional, defaults to the last one used)' },
         config: { type: 'string', description: 'Output config folder (optional, defaults to the last one used)' },
         run: { type: 'string', description: 'TestRail run (e.g. "R100") to post each case\'s result to once saved, with its clip, step log and .har attached (optional)' },
       },
-      required: ['feature'],
+    },
+  },
+  {
+    name: 'rasto_request',
+    description:
+      'Sends an HTTP request from Rasto during an API recording (rasto_record with api: true) and logs it under the ' +
+      'current step: method, URL, status, time, headers and bodies, with secrets (credential headers, password and ' +
+      'token fields) masked in what is stored. Answers the real response: { ok, status, statusText, headers, body ' +
+      '(text, or base64 with bodyEncoding), truncated (body cut at 64 KB), bodySize, timeMs, failed (status >= 400), ' +
+      'logged { index, case, step } }. ok is false when there was no response (connection refused, DNS, timeout), ' +
+      'with error. http and https only; redirects are returned, not followed; refused when no API recording runs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], description: 'Default GET' },
+        url: { type: 'string', description: 'http:// or https:// URL' },
+        headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Request headers, e.g. { "Authorization": "Bearer …" }' },
+        body: { type: 'string', description: 'Request body as text (up to 1 MB)' },
+        json: { description: 'Instead of body: a JSON value, sent with Content-Type: application/json' },
+        timeoutMs: { type: 'number', description: 'Default 30000, at most 120000' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'rasto_exchange',
+    description:
+      'Logs an HTTP exchange made elsewhere (by your own client) under the current step of the API recording, as ' +
+      'rasto_request would have: { request { method, url, headers?, body? }, response { status, statusText?, headers?, ' +
+      'body? } or error (no response), startedAt (ISO time), timeMs }. Bodies are text, stored up to 1 MB, secrets ' +
+      'masked. Prefer rasto_request, which also performs the call.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        request: { type: 'object', properties: { method: { type: 'string' }, url: { type: 'string' }, headers: { type: 'object' }, body: { type: 'string' } }, required: ['url'] },
+        response: { type: 'object', properties: { status: { type: 'number' }, statusText: { type: 'string' }, headers: { type: 'object' }, body: { type: 'string' } }, required: ['status'] },
+        error: { type: 'string', description: 'Why there was no response' },
+        startedAt: { type: 'string', description: 'ISO date and time the request started' },
+        timeMs: { type: 'number' },
+      },
+      required: ['request'],
     },
   },
   {
@@ -142,7 +186,8 @@ const TOOLS = [
       'video (path) or recording (id from rasto_recordings, or its path), and at (seconds), every (seconds; at most ' +
       '60 frames per call, 200 at width <= 480; page with from/to, the answer gives next.from) or step ({ case, step }: ' +
       'the start and end of that step; step is its number as rasto_evidence lists it, or a tutorial step id). Answers ' +
-      'the file paths with their times; read the images to see them.',
+      'the file paths with their times; read the images to see them. An API recording has no video: use ' +
+      'rasto_evidence for it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -164,9 +209,10 @@ const TOOLS = [
   {
     name: 'rasto_recordings',
     description:
-      'Recent recordings, newest first, as History lists them (test runs, guides and rendered tutorials): id, kind, ' +
-      'video and step log paths, time, subject/config, overall result and the cases with their results. filter: text ' +
-      'in a case id, title, subject or config, or "fail" for runs with a failed case.',
+      'Recent recordings, newest first, as History lists them (test runs, guides, rendered tutorials and API ' +
+      'recordings, kind "api", with their .har and call counts instead of a video): id, kind, video and step log ' +
+      'paths, time, subject/config, overall result and the cases with their results. filter: text in a case id, ' +
+      'title, subject or config, "api", or "fail" for runs with a failed case.',
     inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'Default 20' }, filter: { type: 'string' } } },
   },
   {
@@ -175,7 +221,8 @@ const TOOLS = [
       'Everything recorded about a run, per case and step: the step text, its time in the video (seconds), the ' +
       'result, notes, clicks and typing, console errors and warnings, failed requests from the .har (method, URL, ' +
       'status), the clips, and the HTML report path. Use it after a Fail to find what went wrong, then rasto_frames ' +
-      'around that step to see it.',
+      'around that step to see it. For an API recording: each step\'s calls (index, method, URL, status, ms; failed: ' +
+      'true when status >= 400 or no response), the .har with their headers and bodies, and the report.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -190,6 +237,8 @@ const CALLS = {
   rasto_windows: () => rasto.windows(),
   rasto_tabs: () => rasto.tabs(),
   rasto_record: (args) => rasto.record(args),
+  rasto_request: (args) => rasto.request(args),
+  rasto_exchange: (args) => rasto.exchange(args),
   rasto_control: (args) => rasto.control(args.action),
   rasto_note: (args) => rasto.note(args.text),
   rasto_status: () => rasto.status(),
