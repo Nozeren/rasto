@@ -122,6 +122,8 @@ function method(value: unknown): string {
 }
 
 /** Headers as { name: value } or [{ name, value }] / [[name, value]]; names are HTTP tokens, values one line. */
+const REDACTION_HEADERS = new Set(['content-type', 'content-disposition', 'content-encoding', 'location', 'content-location', 'referer']);
+
 /** Headers as checked; `lenient` (an exchange made elsewhere) keeps the first MAX_HEADERS instead of refusing. */
 function headers(value: unknown, name: string, lenient = false): Header[] {
   if (value === undefined || value === null) return [];
@@ -140,7 +142,10 @@ function headers(value: unknown, name: string, lenient = false): Header[] {
   if (list.length > MAX_HEADERS) {
     if (!lenient) throw new Error(`${name}: at most ${MAX_HEADERS} headers`);
     const dropped = list.length - MAX_HEADERS;
-    list = list.slice(0, MAX_HEADERS);
+    // The headers redaction reads (a body's type, a redirect) are always kept; the rest in order, up to the cap.
+    const kept = new Set(list.filter((h) => REDACTION_HEADERS.has(h.name.toLowerCase())));
+    for (const h of list) if (kept.size < MAX_HEADERS) kept.add(h);
+    list = list.filter((h) => kept.has(h));
     list.push({ name: 'x-rasto-note', value: `${dropped} more headers not kept` });
   }
   for (const h of list) {

@@ -106,16 +106,77 @@ function redactJson(value: unknown): unknown {
   return value;
 }
 
+/**
+ * A body whose type says nothing (none, text/plain, octet-stream…): never stored raw on a guess. A multipart body (by
+ * its first line), a form, JSON, else the JSON scanner over it ("password": "x" in any text).
+ */
+function redactUnknown(text: string): string {
+  if (/^--[^\r\n]{1,200}\r?\n[\s\S]*content-disposition/i.test(text.slice(0, 4096))) return redactMultipart(text, '');
+  if (FORM_LIKE.test(text.trim())) return redactPairs(text) ?? text;
+  if (/^\s*[[{]/.test(text)) return redactBody(text, 'application/json');
+  return redactJsonText(text);
+}
+
 /** A body sent as text/plain (or untyped) that is really a form: `a=1&password=x`. */
 const FORM_LIKE = /^[\w.%[\]~-]+=[^&\s]*(?:&[\w.%[\]~-]+=[^&\s]*)*$/;
 
 /**
- * multipart/form-data: the parts named like a secret are masked, binary parts (files) are kept as their size only.
- * Without a boundary in the type, or when it isn't found, the text is returned as it is.
+ * The `name` of a multipart part, from its Content-Disposition: parameters split on `;` outside quotes, the one named
+ * exactly `name` (quoted or not) or `name*` (RFC 5987, `utf-8''pass%77ord`). Null when it can't be told for sure.
+ */
+function partName(head: string): string | null {
+  const line = /^content-disposition:(.*)$/im.exec(head)?.[1];
+  if (line === undefined) return null;
+  const params: string[] = [];
+  let current = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quoted && ch === '\\') {
+      current += line.slice(i, i + 2);
+      i += 1;
+    } else if (ch === '"') {
+      quoted = !quoted;
+      current += ch;
+    } else if (ch === ';' && !quoted) {
+      params.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (quoted) return null;
+  params.push(current);
+  const names: string[] = [];
+  for (const param of params.slice(1)) {
+    const eq = param.indexOf('=');
+    if (eq < 0) continue;
+    const key = param.slice(0, eq).trim().toLowerCase();
+    let value = param.slice(eq + 1).trim();
+    if (key === 'name') {
+      if (value.startsWith('"')) value = value.slice(1, -1).replace(/\\(.)/g, '$1');
+      names.push(value);
+    } else if (key === 'name*') {
+      const encoded = /^[^']*'[^']*'(.*)$/.exec(value)?.[1];
+      if (encoded === undefined) return null;
+      try {
+        names.push(decodeURIComponent(encoded));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return names.length ? names.join(' ') : null;
+}
+
+/**
+ * multipart/form-data: the parts named like a secret are masked, and so is a part whose name can't be told for sure;
+ * binary parts (files) are kept as their size only. The boundary comes from the type, or from the body's first line
+ * when the type is missing. Without one, the text goes to the other rules (redactUnknown).
  */
 function redactMultipart(text: string, mimeType: string): string {
-  const boundary = /boundary="?([^";]+)"?/i.exec(mimeType)?.[1];
-  if (!boundary || !text.includes(`--${boundary}`)) return text;
+  const boundary = /boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(mimeType)?.slice(1).find(Boolean) ?? /^--([^\r\n]{1,200})\r?\n/.exec(text)?.[1];
+  if (!boundary || !text.includes(`--${boundary}`)) return redactUnknown(text);
   const parts = text.split(`--${boundary}`);
   return parts.map((part, i) => {
     if (i === 0 || part.startsWith('--')) return part;
@@ -124,8 +185,8 @@ function redactMultipart(text: string, mimeType: string): string {
     const head = part.slice(0, split);
     const end = part.endsWith('\r\n') ? part.length - 2 : part.endsWith('\n') ? part.length - 1 : part.length;
     const content = part.slice(split, end);
-    const name = /name="([^"]*)"/i.exec(head)?.[1] ?? '';
-    if (isSecretParam(name)) return `${head}${REDACTED}${part.slice(end)}`;
+    const name = partName(head);
+    if (name === null || name.split(' ').some(isSecretParam)) return `${head}${REDACTED}${part.slice(end)}`;
     if (/[\0�]/.test(content)) return `${head}[binary, ${Buffer.byteLength(content)} bytes]${part.slice(end)}`;
     return part;
   }).join(`--${boundary}`);
@@ -138,9 +199,8 @@ function redactMultipart(text: string, mimeType: string): string {
 export function redactBody(text: string, mimeType: string): string {
   if (/jwt/i.test(mimeType)) return REDACTED;
   if (/multipart\/form-data/i.test(mimeType)) return redactMultipart(text, mimeType);
-  if (/x-www-form-urlencoded/i.test(mimeType) || ((!mimeType || /^text\/plain/i.test(mimeType)) && FORM_LIKE.test(text.trim()))) {
-    return redactPairs(text) ?? text;
-  }
+  if (/x-www-form-urlencoded/i.test(mimeType)) return redactPairs(text) ?? text;
+  if (!mimeType.trim() || /^(text\/plain|application\/octet-stream|binary\/octet-stream)/i.test(mimeType)) return redactUnknown(text);
   if (/json/i.test(mimeType) || /^\s*[[{]/.test(text)) {
     try {
       const parsed = JSON.parse(text) as unknown;
@@ -158,6 +218,7 @@ export function redactBody(text: string, mimeType: string): string {
 
 /** A key as JSON spells it, `\uXXXX` escapes decoded (so "password" is seen as "password"). */
 function decodeKey(raw: string): string {
+  if (!raw.includes('\\')) return raw;
   return raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 

@@ -61,6 +61,7 @@ check('the scanner stays linear on hostile bodies (under 100 ms each)', () => {
     ['escapes', '{"a":"' + '\\"'.repeat(5e5)],
     ['quotes', '"'.repeat(1e6)],
     ['keys', '"password":'.repeat(1e5)],
+    ['nesting', '{"password":' + '['.repeat(5e5)],
   ]) {
     const start = performance.now();
     har.redactJsonText(text);
@@ -184,6 +185,41 @@ check('expect: a status or a list; failed means "not what was expected"', () => 
   assert.equal(api.failedExchange({ status: 200, expect: [404] }), true);
   assert.equal(api.failedExchange({ status: 404 }), true);
   assert.equal(api.failedExchange({ status: 0, expect: [404] }), true);
+});
+
+check('multipart part names: filename first, unquoted, name*, unparseable masked; boundary from the body', () => {
+  const b = 'QQ';
+  const part = (disposition, value) => [`--${b}`, `Content-Disposition: ${disposition}`, '', value].join('\r\n');
+  const body = [
+    part('form-data; filename="note.txt"; name="password"', 'A-SECRET'),
+    part('form-data; name=password', 'B-SECRET'),
+    part("form-data; name*=utf-8''pass%77ord", 'C-SECRET'),
+    part('form-data; name="x;y"; name="token"', 'D-SECRET'),
+    part('form-data; nonsense', 'E-SECRET'),
+    part('form-data; name="user"', 'bob'),
+    `--${b}--`, '',
+  ].join('\r\n');
+  const typed = ex({ body, headers: { 'content-type': `multipart/form-data; boundary=${b}` } }).request.body;
+  noSecret(typed, 'typed multipart');
+  assert.match(typed, /bob/);
+  const untyped = ex({ body }).request.body;
+  noSecret(untyped, 'untyped multipart');
+  assert.match(untyped, /bob/);
+  noSecret(ex({ body, headers: { 'content-type': 'multipart/form-data; boundary="QQ"' } }).request.body, 'quoted boundary');
+});
+
+check('an exchange with too many headers keeps the ones redaction reads', () => {
+  const many = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`x-h${i}`, 'v']));
+  const stored = ex({ body: '{"password":"H-SECRET"}', headers: { ...many, 'Content-Type': 'application/json' } }, { status: 302, headers: { ...many, Location: '/cb#access_token=L-SECRET', 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'token=R-SECRET' });
+  noSecret(JSON.stringify(stored), 'cut headers');
+  assert.ok(stored.request.headers.some((h) => h.name === 'Content-Type'));
+  assert.ok(stored.response.headers.some((h) => h.name === 'Location'));
+});
+
+check('a body of unknown type is never stored raw on a guess', () => {
+  noSecret(ex({ body: 'log: {"password": "U-SECRET", "ok": 1} and more' }).request.body, 'untyped text with JSON');
+  noSecret(ex({ body: '{"token":"O-SECRET"}', headers: { 'content-type': 'application/octet-stream' } }).request.body, 'octet-stream JSON');
+  assert.equal(ex({ body: 'hello world' }).request.body, 'hello world');
 });
 
 check('Keep secrets on: stored as it was (still capped)', () => {
