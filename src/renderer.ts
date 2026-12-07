@@ -164,6 +164,8 @@ let browserNetwork: string | undefined;
 /** Wall-clock marks (start, pauses, resumes) so main can place the .har's requests in the video. */
 let timeline: TimelineMark[] = [];
 let lastSavedPath = '';
+/** The step log of the recording on the Done screen, when it has a report to open. */
+let lastLog = '';
 /** The last save worked (lastSavedPath is then the video, not a raw capture), so it can be sent to Rumo. */
 let lastSaveOk = false;
 /** True while the finished recording is being compressed and saved. */
@@ -1306,7 +1308,8 @@ function renderRecording(): void {
   const step = activeCase.steps[stepIndex];
   const { section, position, total } = stepPosition(activeCase, stepIndex);
   $<HTMLSpanElement>('rec-case').textContent = activeCase.label;
-  $<HTMLSpanElement>('rec-progress').textContent = `Case ${runIndex + 1} of ${runCases.length}`;
+  // A guide is one thing recorded on its own: "Case 1 of 1" says nothing there.
+  $<HTMLSpanElement>('rec-progress').textContent = activeCase.guide ? '' : `Case ${runIndex + 1} of ${runCases.length}`;
   $<HTMLDivElement>('rec-position').textContent = `${section} ${position}/${total}`;
   const kw = $<HTMLSpanElement>('rec-keyword');
   kw.textContent = step?.keyword ?? '';
@@ -1318,28 +1321,84 @@ function renderRecording(): void {
   list.innerHTML = '';
   let lastGroup = '';
   activeCase.steps.forEach((s, i) => {
-    const group = s.background ? 'Background' : 'Scenario';
+    const group = s.background ? 'Background' : activeCase?.guide ? 'Guide' : 'Scenario';
     if (group !== lastGroup) {
       list.appendChild(el('div', 'step-group', group));
       lastGroup = group;
     }
-    const line = stepLine(s, `step-line${i === stepIndex ? ' current' : i < stepIndex ? ' done' : ''}`);
-    activatable(line, () => goToStep(i));
-    list.appendChild(line);
+    list.appendChild(recStepLine(s, i));
   });
   list.querySelector('.current')?.scrollIntoView({ block: 'nearest' });
   if (refocus) list.querySelector<HTMLElement>('.current')?.focus();
 
-  $<HTMLButtonElement>('res-pass').textContent = activeCase.guide ? '✓ Done' : '✓ Pass';
+  $<HTMLSpanElement>('res-pass-label').textContent = activeCase.guide ? 'Done' : 'Pass';
   $<HTMLButtonElement>('res-fail').hidden = activeCase.guide;
   $<HTMLButtonElement>('res-blocked').hidden = activeCase.guide;
 
   $<HTMLButtonElement>('step-prev').disabled = stepIndex === 0;
   $<HTMLButtonElement>('step-next').disabled = stepIndex >= activeCase.steps.length - 1;
   $<HTMLButtonElement>('pause').hidden = apiRun;
-  $<HTMLSpanElement>('rec-api').hidden = !apiRun;
   $<HTMLElement>('rec-calls-box').hidden = !apiRun;
+  renderRecordingState();
   if (apiRun) renderApiCalls();
+}
+
+/**
+ * A step in the recording view's list: its mark (done, current, to come), at most two lines of text (all of it on
+ * hover). The list is one Tab stop: the current step takes the focus, the arrow keys move through the steps.
+ */
+function recStepLine(step: Step, index: number): HTMLDivElement {
+  const current = index === stepIndex;
+  const done = index < stepIndex;
+  const line = el('div', `step-line${current ? ' current' : done ? ' done' : ''}`);
+  const mark = el('span', 'mark');
+  mark.append(icon(done ? 'check' : current ? 'next' : 'dash'));
+  const text = el('span', 'text');
+  if (step.keyword) text.append(el('span', `kw kw-${step.keyword}`, step.keyword), ' ');
+  text.append(step.text);
+  line.append(mark, text);
+  line.title = `${step.keyword} ${step.text}`.trim();
+  line.setAttribute('role', 'option');
+  line.setAttribute('aria-selected', String(current));
+  line.setAttribute('aria-label', `${done ? 'Done: ' : current ? 'Current step: ' : ''}${line.title}`);
+  line.tabIndex = current ? 0 : -1;
+  line.addEventListener('click', () => goToStep(index));
+  line.addEventListener('keydown', (event) => {
+    const to = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1 : -1;
+    if (to < 0) return;
+    event.preventDefault();
+    goToStep(to);
+  });
+  return line;
+}
+
+/**
+ * What the recording view says about the run: the state chip (a mark and a word), what is being recorded, and the
+ * buttons that follow from it. Paused takes the result buttons away, as the HUD does: a result needs a running recording.
+ */
+function renderRecordingState(): void {
+  const state = apiRun ? 'api' : countdownUntil ? 'starting' : paused ? 'paused' : 'recording';
+  const words = { api: 'API recording', starting: 'Starting', paused: 'Paused', recording: 'Recording' }[state];
+  const marks = { api: 'api', starting: 'clock', paused: 'pause', recording: 'record' }[state];
+  $<HTMLDivElement>('recording').dataset.state = state;
+  $<HTMLSpanElement>('rec-state').dataset.state = state;
+  $<HTMLSpanElement>('rec-state-text').textContent = words;
+  $<HTMLElement>('rec-state-icon').setAttribute('href', `#i-${marks}`);
+  $<HTMLDivElement>('rec-paused').hidden = state !== 'paused';
+
+  const source = $<HTMLSpanElement>('rec-source');
+  source.textContent = '';
+  if (apiRun) source.append('No video: the calls of each step are the evidence');
+  else if (selectedSource) source.append(`${{ tab: 'Browser tab', window: 'Window', screen: 'Screen' }[selectedSource.kind]}: `, el('b', '', selectedSource.name));
+  source.title = source.textContent ?? '';
+
+  for (const id of ['res-pass', 'res-fail', 'res-blocked']) {
+    const button = $<HTMLButtonElement>(id);
+    button.disabled = paused;
+    button.title = paused ? 'Resume the recording first' : '';
+  }
+  $<HTMLSpanElement>('pause-label').textContent = paused ? 'Resume' : 'Pause';
+  $<HTMLElement>('pause-icon').setAttribute('href', `#i-${paused ? 'play' : 'pause'}`);
 }
 
 /** A live call: no response, or a status not expected (with `expect`, not in it; without, 4xx / 5xx). A logged one: its flag. */
@@ -1349,32 +1408,55 @@ function callFailed(call: { status: number; error?: string; expect?: number[]; f
   return call.expect?.length ? !call.expect.includes(call.status) : call.status >= 400;
 }
 
+/** A call's row in the recording view: method, status (a mark and the code), address, time; then what was expected, the error, and for an earlier step's call where it was made. */
+function callRow(call: ApiCall, where = ''): HTMLLIElement {
+  const failed = callFailed(call);
+  const li = el('li', failed ? 'failed' : '');
+  const code = call.status ? String(call.status) : 'no response';
+  const status = el('span', 'status');
+  status.append(icon(failed ? 'x' : 'check'), code);
+  const url = el('span', 'url', call.url);
+  url.title = call.url;
+  li.append(el('span', 'method', call.method), status, url, el('span', 'ms', `${call.timeMs} ms`));
+  if (call.expect?.length) li.append(el('span', 'expect', expectedNote(call, failed)));
+  if (call.error) li.append(el('span', 'error', call.error));
+  if (where) li.append(el('span', 'where', where));
+  li.setAttribute('aria-label', `${call.method} ${call.url}: ${failed ? 'failed, ' : ''}${code}${call.expect?.length ? `, ${expectedNote(call, failed)}` : ''}${call.error ? ` (${call.error})` : ''}, ${call.timeMs} milliseconds${where ? `, ${where}` : ''}`);
+  return li;
+}
+
 /** "expected 404 ✓" for a call made with `expect`, else ''. */
 function expectedNote(call: { expect?: number[] }, failed: boolean): string {
   return call.expect?.length ? `expected ${call.expect.join(' or ')} ${failed ? '✗' : '✓'}` : '';
 }
 
-/** The calls of the step being run (this visit of it), newest last, and the recording's count. */
+/**
+ * The calls of the step being run (this visit of it), newest last, and the recording's count. A call that failed in an
+ * earlier step stays in the list, above them, with the step it was made in: a step change must not hide a failure.
+ */
 function renderApiCalls(): void {
   const step = loggedCases[loggedCases.length - 1]?.steps.at(-1);
   const calls = step?.exchanges ?? [];
   const list = $<HTMLOListElement>('rec-calls');
-  list.innerHTML = '';
-  for (const call of calls) {
-    const failed = callFailed(call);
-    const li = el('li', failed ? 'failed' : '');
-    const status = call.status ? String(call.status) : 'no response';
-    li.append(el('span', 'method', call.method), el('span', 'status', status), el('span', 'url', call.url), el('span', 'ms', `${call.timeMs} ms`));
-    if (call.expect?.length) li.append(el('span', 'expect', expectedNote(call, failed)));
-    if (call.error) li.append(el('span', 'error', call.error));
-    li.setAttribute('aria-label', `${call.method} ${call.url}: ${failed ? 'failed, ' : ''}${status}${call.expect?.length ? `, ${expectedNote(call, failed)}` : ''}${call.error ? ` (${call.error})` : ''}, ${call.timeMs} milliseconds`);
-    list.appendChild(li);
+  list.textContent = '';
+  const earlier: HTMLLIElement[] = [];
+  for (const logged of loggedCases) {
+    for (const s of logged.steps) {
+      if (s === step) continue;
+      for (const call of s.exchanges ?? []) {
+        if (callFailed(call)) earlier.push(callRow(call, `in ${logged.id}, ${s.section} ${s.position}/${s.total}: ${`${s.keyword} ${s.text}`.trim()}`));
+      }
+    }
   }
+  if (earlier.length) list.append(el('li', 'group', `Failed in earlier steps (${earlier.length})`), ...earlier, el('li', 'group', 'This step'));
+  list.append(...calls.map((call) => callRow(call)));
   list.lastElementChild?.scrollIntoView({ block: 'nearest' });
   $<HTMLDivElement>('rec-calls-empty').hidden = calls.length > 0;
   const all = loggedCases.flatMap((c) => c.steps.flatMap((s) => s.exchanges ?? []));
   const failed = all.filter(callFailed).length;
-  $<HTMLSpanElement>('rec-calls-total').textContent = `${plural(all.length, 'call')} in this recording${failed ? `, ${failed} failed` : ''}`;
+  const total = $<HTMLSpanElement>('rec-calls-total');
+  total.textContent = `${plural(all.length, 'call')} in this recording${failed ? `, ${failed} failed` : ''}`;
+  total.classList.toggle('bad', failed > 0);
 }
 
 /**
@@ -1466,6 +1548,8 @@ function goToStep(index: number): void {
   drawFrame();
   if (isRecording()) {
     logStep();
+    // The calls shown are those of the step just logged; an earlier step's failed calls stay, under their own heading.
+    if (apiRun) renderApiCalls();
     pushHud();
   }
 }
@@ -1609,8 +1693,8 @@ async function startRecording(): Promise<void> {
   countdownUntil = countdownMs ? Date.now() + countdownMs + 400 : 0;
   // The HUD page needs a moment to load before it can receive its first state.
   window.setTimeout(pushHud, 400);
+  renderRecordingState();
   if (countdownUntil) {
-    $<HTMLSpanElement>('rec-progress').textContent = 'Starting…';
     countdownHandle = window.setTimeout(() => void beginCapture(), countdownUntil - Date.now());
   } else {
     await beginCapture();
@@ -1685,24 +1769,20 @@ async function cancelCountdown(): Promise<void> {
 
 function togglePause(): void {
   if (!isRecording() || !mediaRecorder || finishing) return;
-  const dot = document.querySelector('.rec-dot');
   if (paused) {
     mediaRecorder.resume();
     segmentStart = Date.now();
     timeline.push({ wall: segmentStart, atMs: activeMs });
     paused = false;
-    $<HTMLButtonElement>('pause').textContent = 'Ⅱ Pause';
-    dot?.classList.remove('paused');
     announce('Recording resumed');
   } else {
     mediaRecorder.pause();
     activeMs += Date.now() - segmentStart;
     timeline.push({ wall: Date.now(), atMs: activeMs, paused: true });
     paused = true;
-    $<HTMLButtonElement>('pause').textContent = '▶ Resume';
-    dot?.classList.add('paused');
-    announce('Recording paused');
+    announce('Recording paused: resume it before giving the case its result');
   }
+  renderRecordingState();
   pushHud();
 }
 
@@ -1803,8 +1883,7 @@ function stopRecording(): void {
   window.clearInterval(snapshotHandle);
   mediaRecorder?.stop();
   announce('Recording stopped');
-  document.querySelector('.rec-dot')?.classList.remove('paused');
-  $<HTMLButtonElement>('pause').textContent = 'Ⅱ Pause';
+  renderRecordingState();
 }
 
 /** " · browser console: 3 errors, 1 warning" for the Done screen; empty when the console is off. */
@@ -1849,10 +1928,7 @@ async function finishRecording(): Promise<void> {
   setDoneNotice('');
   retrySave = null;
   $<HTMLButtonElement>('retry-save').hidden = true;
-  $<HTMLDivElement>('done-icon').textContent = '⏳';
-  $<HTMLDivElement>('done-title').textContent = `Compressing ${formatDuration(activeMs)} of video…`;
-  $<HTMLElement>('done-file').textContent = '';
-  $<HTMLDivElement>('done-meta').textContent = '';
+  doneSaving('Saving…', `Compressing ${formatDuration(activeMs)} of video…`);
   const progress = $<HTMLProgressElement>('progress');
   progress.value = 0;
   progress.hidden = false;
@@ -1883,10 +1959,7 @@ async function finishApiRecording(): Promise<void> {
   setDoneNotice('');
   retrySave = null;
   $<HTMLButtonElement>('retry-save').hidden = true;
-  $<HTMLDivElement>('done-icon').textContent = '⏳';
-  $<HTMLDivElement>('done-title').textContent = 'Saving the API recording…';
-  $<HTMLElement>('done-file').textContent = '';
-  $<HTMLDivElement>('done-meta').textContent = '';
+  doneSaving('Saving…', 'Writing the API recording…');
   $<HTMLProgressElement>('progress').hidden = true;
   renderDoneCases();
   setDoneActions(false);
@@ -1922,9 +1995,137 @@ async function postIfAsked(result: SaveResult): Promise<void> {
 }
 
 function setDoneNotice(text: string): void {
-  const notice = $<HTMLDivElement>('done-notice');
-  notice.textContent = text;
+  fillNotice($<HTMLDivElement>('done-notice'), text);
+}
+
+/** A notice on the Done screen: a warning mark and the text; hidden when there is nothing to say. */
+function fillNotice(notice: HTMLElement, text: string): void {
+  notice.textContent = '';
+  if (text) notice.append(icon('warn'), el('span', '', text));
   notice.hidden = !text;
+}
+
+/** The Done screen's mark: the outcome picks its colours (styles.css .done-mark), the icon says it without colour. */
+function setDoneMark(outcome: 'saving' | 'saved' | 'pass' | 'fail' | 'blocked' | 'stopped' | 'notsaved', iconName: string): void {
+  $<HTMLDivElement>('done-icon').dataset.outcome = outcome;
+  $<HTMLElement>('done-icon-use').setAttribute('href', `#i-${iconName}`);
+}
+
+/** The Done screen while a recording is being saved: nothing about the file yet. */
+function doneSaving(title: string, sub: string): void {
+  setDoneMark('saving', 'clock');
+  $<HTMLElement>('done-title').textContent = title;
+  $<HTMLDivElement>('done-sub').textContent = sub;
+  $<HTMLElement>('done-details').hidden = true;
+  $<HTMLDivElement>('done-meta').hidden = true;
+  $<HTMLElement>('done-raw').hidden = true;
+  fillNotice($<HTMLDivElement>('done-error'), '');
+  $<HTMLButtonElement>('open-report').hidden = true;
+  lastLog = '';
+}
+
+/**
+ * How the run went, in words, for the Done screen's headline: "2 passed", "1 passed, 1 failed", "Stopped early: no
+ * result". The mark follows the worst of them, so a run without a result never looks like a pass.
+ */
+function runOutcome(): { headline: string; outcome: 'pass' | 'fail' | 'blocked' | 'stopped'; icon: string } {
+  if (loggedCases.some((c) => c.guide)) {
+    return loggedCases.every((c) => c.result) ? { headline: 'Guide recorded', outcome: 'pass', icon: 'check' } : { headline: 'Stopped early: guide not finished', outcome: 'stopped', icon: 'warn' };
+  }
+  const count = (result: CaseResult | null) => loggedCases.filter((c) => c.result === result).length;
+  const [passed, failed, blocked, none] = [count('pass'), count('fail'), count('blocked'), count(null)];
+  const decided = [passed && `${passed} passed`, failed && `${failed} failed`, blocked && `${blocked} blocked`].filter(Boolean);
+  const headline = !decided.length ? 'Stopped early: no result' : [...decided, none && `${none} without a result`].filter(Boolean).join(', ');
+  if (failed) return { headline, outcome: 'fail', icon: 'x' };
+  if (blocked) return { headline, outcome: 'blocked', icon: 'blocked' };
+  if (none) return { headline, outcome: 'stopped', icon: 'warn' };
+  return { headline, outcome: 'pass', icon: 'check' };
+}
+
+/**
+ * A save error a person can act on: Node's "EACCES: permission denied, mkdir '/x'" says which folder and what is
+ * wrong with it. Anything else stays as it is. The original is still shown, under Technical details.
+ */
+function readableError(message: string): string {
+  const match = /\b(EACCES|EPERM|EROFS|ENOSPC|ENOENT|EMFILE|EBUSY)\b[^']*(?:'([^']+)')?/.exec(message);
+  if (!match) return message.replace(/\.$/, '');
+  const where = match[2] ? `"${match[2]}"` : 'the folder';
+  return {
+    EACCES: `Rasto is not allowed to write to ${where}. Change the folder's permissions, or choose another parent folder in Settings`,
+    EPERM: `Rasto is not allowed to write to ${where}. Change the folder's permissions, or choose another parent folder in Settings`,
+    EROFS: `${where} is on a read-only disk. Choose another parent folder in Settings`,
+    ENOSPC: 'The disk is full. Free some space, then try again',
+    ENOENT: `${where} does not exist (a disk that is not connected?)`,
+    EMFILE: 'Too many files are open. Close some programs, then try again',
+    EBUSY: `${where} is in use by another program. Close it, then try again`,
+  }[match[1]] as string;
+}
+
+/** A fact in the Done screen's Evidence line; `tone` marks one that needs a look ("2 failed") in words and colour. */
+function fact(text: string, tone: '' | 'bad' | 'warn' = ''): HTMLSpanElement {
+  const span = el('span', `fact${tone ? ` ${tone}` : ''}`);
+  if (tone) span.append(icon('warn'));
+  span.append(text);
+  return span;
+}
+
+/** The Done screen's lines about what was saved: File, Folder, Evidence, Report. */
+function renderSaved(result: Extract<SaveResult, { ok: true }>, meta: RecordingMeta | null): void {
+  const folder = result.path.replace(/[\\/][^\\/]+$/, '');
+  $<HTMLElement>('done-details').hidden = false;
+  $<HTMLElement>('done-file-label').textContent = 'File';
+  $<HTMLElement>('done-file').textContent = result.path.split(/[\\/]/).pop() ?? result.path;
+  const size = result.api ? '' : formatBytes(result.bytes);
+  $<HTMLSpanElement>('done-file-meta').textContent = [size, meta ? formatDuration(meta.durationMs) : ''].filter(Boolean).join(', ');
+  $<HTMLElement>('done-row-folder').hidden = false;
+  $<HTMLElement>('done-folder').textContent = folder;
+
+  const evidence = $<HTMLElement>('done-evidence');
+  evidence.textContent = '';
+  const facts: HTMLSpanElement[] = [];
+  if (result.api) {
+    const net = result.network;
+    facts.push(net ? fact(`${plural(net.requests, 'call')}${net.failed ? `, ${net.failed} failed` : ''} (.har)`, net.failed ? 'bad' : '') : fact('No calls', 'warn'));
+    facts.push(fact('Step log'));
+  } else {
+    if (meta) facts.push(fact('Steps as chapters and subtitles'));
+    facts.push(fact('Step log'));
+    if (result.clips?.length) facts.push(fact(`${plural(result.clips.length, 'clip')} in the folder of the same name`));
+    if (meta) {
+      const consoleText = consoleSummary(meta).replace(/^ · /, '');
+      if (consoleText) facts.push(fact(`B${consoleText.slice(1)}`, /\d+ error/.test(consoleText) ? 'bad' : /warning|^browser console (?!:)/.test(consoleText) ? 'warn' : ''));
+      const networkText = networkSummary(meta, result.network).replace(/^ · /, '');
+      if (networkText) facts.push(fact(`N${networkText.slice(1)}`, /failed/.test(networkText) ? 'bad' : /could not|^network (?!:)/.test(networkText) ? 'warn' : ''));
+    }
+  }
+  evidence.append(...facts);
+
+  const report = $<HTMLElement>('done-report');
+  report.textContent = '';
+  if (result.report) report.append(el('code', '', result.report.split(/[\\/]/).pop() ?? result.report), el('span', 'dim', 'every step with its evidence, in one page'));
+  else report.append(fact('Not written: the step log is still there', 'warn'));
+  $<HTMLElement>('done-row-evidence').hidden = false;
+  $<HTMLElement>('done-row-report').hidden = false;
+  lastLog = result.report ? result.log : '';
+  $<HTMLButtonElement>('open-report').hidden = !result.report;
+}
+
+/** The Done screen when the save failed: what went wrong in plain words, what to do, and the raw message for a bug report. */
+function renderNotSaved(error: string, hint: string, raw = ''): void {
+  setDoneMark('notsaved', 'x');
+  $<HTMLElement>('done-title').textContent = 'Not saved';
+  fillNotice($<HTMLDivElement>('done-error'), `${readableError(error)}.`);
+  const meta = $<HTMLDivElement>('done-meta');
+  meta.textContent = hint;
+  meta.hidden = false;
+  $<HTMLElement>('done-raw-text').textContent = error;
+  $<HTMLElement>('done-raw').hidden = readableError(error) === error.replace(/\.$/, '');
+  $<HTMLElement>('done-details').hidden = !raw;
+  if (!raw) return;
+  $<HTMLElement>('done-file-label').textContent = 'Raw capture';
+  $<HTMLElement>('done-file').textContent = raw;
+  $<HTMLSpanElement>('done-file-meta').textContent = '';
+  for (const id of ['done-row-folder', 'done-row-evidence', 'done-row-report']) $<HTMLElement>(id).hidden = true;
 }
 
 /** The Done screen once a recording is saved (or failed to): file, size, what else was saved. */
@@ -1936,43 +2137,44 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
   setDoneActions(true);
   $<HTMLButtonElement>('retry-save').hidden = true;
   if (stoppedEarly) setDoneNotice(`Recording stopped early. ${stoppedEarly} Everything captured until then is kept.`);
-  if (result.ok && result.api) {
+  renderDoneCases();
+  $<HTMLDivElement>('done-meta').hidden = true;
+  $<HTMLElement>('done-raw').hidden = true;
+  fillNotice($<HTMLDivElement>('done-error'), '');
+  $<HTMLButtonElement>('open-report').hidden = true;
+  if (result.ok) {
     lastSavedPath = result.path;
-    const failed = loggedCases.some((c) => c.result === 'fail');
-    $<HTMLDivElement>('done-icon').textContent = failed ? '⚠️' : '✅';
-    $<HTMLDivElement>('done-title').textContent = 'API recording saved';
-    $<HTMLElement>('done-file').textContent = result.path.split(/[\\/]/).pop() ?? result.path;
-    const calls = result.network ? `${plural(result.network.requests, 'call')}${result.network.failed ? `, ${result.network.failed} failed` : ''}` : 'no calls';
-    $<HTMLDivElement>('done-meta').textContent = `${calls} · ${meta ? formatDuration(meta.durationMs) : ''} · step log, .har${result.report ? ' and HTML report' : ''} · ${result.path.replace(/[\\/][^\\/]+$/, '')}`;
+    // The headline is how the run went; that it was saved is the line under it.
+    const saved = result.api ? 'API recording saved' : 'Recording saved';
+    if (loggedCases.length) {
+      const { headline, outcome, icon: mark } = runOutcome();
+      setDoneMark(outcome, mark);
+      $<HTMLElement>('done-title').textContent = headline;
+      $<HTMLDivElement>('done-sub').textContent = saved;
+    } else {
+      // A recording left by a crash, saved from the Cases screen: its cases aren't loaded, so there is no outcome to give.
+      setDoneMark('saved', 'check');
+      $<HTMLElement>('done-title').textContent = saved;
+      $<HTMLDivElement>('done-sub').textContent = '';
+    }
+    renderSaved(result, meta);
     settings = (await window.recorder.getSettings()).settings;
-  } else if (!result.ok && result.api) {
+  } else if (result.api) {
     lastSavedPath = '';
     $<HTMLButtonElement>('show-folder').disabled = true;
-    $<HTMLDivElement>('done-icon').textContent = '⚠️';
-    $<HTMLDivElement>('done-title').textContent = 'API recording not saved yet';
-    $<HTMLDivElement>('done-meta').textContent = `${result.error}. Its calls are kept until the next recording starts or Rasto quits: try again.`;
-  } else if (result.ok) {
-    lastSavedPath = result.path;
-    const failed = loggedCases.some((c) => c.result === 'fail');
-    $<HTMLDivElement>('done-icon').textContent = failed ? '⚠️' : '✅';
-    $<HTMLDivElement>('done-title').textContent = 'Recording saved';
-    $<HTMLElement>('done-file').textContent = result.path.split(/[\\/]/).pop() ?? result.path;
-    const clips = result.clips?.length ? ` · ${result.clips.length} clip${result.clips.length === 1 ? '' : 's'} in the folder of the same name` : '';
-    $<HTMLDivElement>('done-meta').textContent = meta
-      ? `${formatBytes(result.bytes)} · ${formatDuration(meta.durationMs)} · steps as chapters and subtitles · step log${result.report ? ' and HTML report' : ''} saved next to it${clips}${consoleSummary(meta)}${networkSummary(meta, result.network)} · ${result.path.replace(/[\\/][^\\/]+$/, '')}`
-      : `${formatBytes(result.bytes)} · step log saved next to it${clips} · ${result.path.replace(/[\\/][^\\/]+$/, '')}`;
-    settings = (await window.recorder.getSettings()).settings;
+    $<HTMLDivElement>('done-sub').textContent = 'The API recording is not saved yet.';
+    renderNotSaved(result.error, 'Its calls are kept until the next recording starts or Rasto quits: try again.');
   } else if (!result.raw) {
     lastSavedPath = '';
     $<HTMLButtonElement>('show-folder').disabled = true;
-    $<HTMLDivElement>('done-icon').textContent = '❌';
-    $<HTMLDivElement>('done-title').textContent = 'Nothing was recorded';
-    $<HTMLDivElement>('done-meta').textContent = 'There is no video to save.';
+    setDoneMark('notsaved', 'x');
+    $<HTMLElement>('done-title').textContent = 'Nothing was recorded';
+    $<HTMLDivElement>('done-sub').textContent = 'There is no video to save.';
+    $<HTMLElement>('done-details').hidden = true;
   } else {
     lastSavedPath = result.raw;
-    $<HTMLDivElement>('done-icon').textContent = '⚠️';
-    $<HTMLDivElement>('done-title').textContent = 'Video not saved yet. Your recording is safe.';
-    $<HTMLDivElement>('done-meta').textContent = `${result.error}. Try again, or come back to it later: Rasto offers it on the Cases screen, also after a restart. The raw capture is at ${result.raw}`;
+    $<HTMLDivElement>('done-sub').textContent = 'The video is not saved yet. Your recording is safe.';
+    renderNotSaved(result.error, 'Try again, or come back to it later: Rasto offers it on the Cases screen, also after a restart.', result.raw);
     const id = result.id;
     if (id) {
       retrySave = () => tryAgain(id, meta);
@@ -1985,9 +2187,7 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
 
 /** Saves again a capture whose save failed (the disk was full, say). */
 async function tryAgain(id: string, meta: RecordingMeta | null): Promise<void> {
-  $<HTMLDivElement>('done-icon').textContent = '⏳';
-  $<HTMLDivElement>('done-title').textContent = 'Saving the video again…';
-  $<HTMLDivElement>('done-meta').textContent = '';
+  doneSaving('Saving…', 'Saving the video again…');
   $<HTMLButtonElement>('retry-save').hidden = true;
   const progress = $<HTMLProgressElement>('progress');
   progress.value = 0;
@@ -2015,7 +2215,7 @@ async function postToTestRail(run: string): Promise<void> {
 function renderTestRail(): void {
   const box = $<HTMLDivElement>('done-testrail');
   box.innerHTML = '';
-  box.hidden = !testrailOutcome;
+  $<HTMLElement>('done-row-testrail').hidden = !testrailOutcome;
   if (!testrailOutcome) return;
   const { state, run } = testrailOutcome;
   if (state === 'posting') {
@@ -2032,7 +2232,9 @@ function renderTestRail(): void {
   const list = el('ul');
   for (const c of cases) {
     const li = el('li', c.status);
-    li.append(el('b', '', `${c.status === 'posted' ? '✓' : c.status === 'skipped' ? '–' : '✗'} ${c.case}`), document.createTextNode(` ${c.detail}`));
+    const name = el('b');
+    name.append(icon(c.status === 'posted' ? 'check' : c.status === 'skipped' ? 'dash' : 'x'), ` ${c.case}`);
+    li.append(name, document.createTextNode(` ${c.detail}`));
     list.appendChild(li);
   }
   box.appendChild(list);
@@ -2050,8 +2252,8 @@ async function renderRumo(): Promise<void> {
   box.innerHTML = '';
   const info = await window.recorder.getRumo();
   const ready = !!(info.url && info.project && info.hasToken) && lastSaveOk && !loggedCases.some((c) => c.guide);
-  box.hidden = !ready && !rumoOutcome;
-  if (box.hidden) return;
+  $<HTMLElement>('done-row-rumo').hidden = !ready && !rumoOutcome;
+  if (!ready && !rumoOutcome) return;
 
   if (!rumoOutcome || rumoOutcome.state === 'error') {
     const send = el('button', '', rumoOutcome ? 'Try again' : `Send to Rumo (${info.project})`);
@@ -2122,10 +2324,7 @@ async function recoverUnsaved(u: UnsavedRecording): Promise<void> {
   setDoneNotice('');
   compressing = true;
   showView('done');
-  $<HTMLDivElement>('done-icon').textContent = '⏳';
-  $<HTMLDivElement>('done-title').textContent = `Saving the unfinished recording (${formatDuration(u.durationMs)})…`;
-  $<HTMLElement>('done-file').textContent = '';
-  $<HTMLDivElement>('done-meta').textContent = `Into ${u.folder}`;
+  doneSaving('Saving…', `Saving the unfinished recording (${formatDuration(u.durationMs)}) into ${u.folder}`);
   $<HTMLOListElement>('done-cases').innerHTML = '';
   // Its cases aren't loaded: "the same cases again" would record whatever is queued.
   $<HTMLButtonElement>('record-again').hidden = true;
@@ -2144,14 +2343,22 @@ function shownResult(c: LoggedCase): string | null {
   return c.guide && c.result ? 'done' : c.result;
 }
 
+/** A case's result on the Done screen as a state chip: its colours, its mark, its word. */
+const DONE_CHIPS: Record<string, [string, string, string]> = {
+  pass: ['pass', 'check', 'Passed'],
+  fail: ['fail', 'x', 'Failed'],
+  blocked: ['blocked', 'blocked', 'Blocked'],
+  done: ['pass', 'check', 'Done'],
+};
+
 function renderDoneCases(): void {
   const list = $<HTMLOListElement>('done-cases');
   list.innerHTML = '';
   loggedCases.forEach((c) => {
     const li = el('li');
     const result = shownResult(c);
-    const pill = el('span', 'pill', result ? RESULT_LABEL[result] : 'NO RESULT');
-    if (result) pill.dataset.result = result;
+    const [state, mark, word] = DONE_CHIPS[result ?? ''] ?? ['stopped', 'dash', 'No result'];
+    const pill = stateChip(state, mark, word, true);
     const who = el('div', 'who');
     who.append(el('b', '', c.guide ? 'Guide' : c.row ? `${c.id} · ${c.row}` : c.id), el('div', '', c.title));
     li.append(pill, who);
@@ -2160,7 +2367,7 @@ function renderDoneCases(): void {
 }
 
 function setDoneActions(enabled: boolean): void {
-  ['show-folder', 'record-again', 'new-run'].forEach((id) => ($<HTMLButtonElement>(id).disabled = !enabled));
+  ['open-report', 'show-folder', 'record-again', 'new-run'].forEach((id) => ($<HTMLButtonElement>(id).disabled = !enabled));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -3014,6 +3221,11 @@ $<HTMLButtonElement>('stop').addEventListener('click', stopRecording);
 
 $<HTMLButtonElement>('retry-save').addEventListener('click', () => void retrySave?.());
 $<HTMLButtonElement>('show-folder').addEventListener('click', () => void window.recorder.reveal(lastSavedPath));
+$<HTMLButtonElement>('open-report').addEventListener('click', async () => {
+  if (!lastLog) return;
+  const opened = await window.recorder.historyReport(lastLog);
+  if (!opened.ok) setStatus(`Could not open the report: ${opened.error}`, 'error');
+});
 $<HTMLButtonElement>('record-again').addEventListener('click', () => {
   loggedCases = [];
   showView('source');
@@ -3299,9 +3511,9 @@ window.recorder.onHistoryChanged(() => {
 
 window.recorder.onCompressProgress(({ fraction, preset }) => {
   $<HTMLProgressElement>('progress').value = fraction;
-  if (preset === 'B') $<HTMLDivElement>('done-title').textContent = 'Still above the size limit, re-encoding smaller…';
-  if (preset === 'steps') $<HTMLDivElement>('done-title').textContent = 'Adding the steps as chapters and subtitles…';
-  if (preset === 'clips') $<HTMLDivElement>('done-title').textContent = 'Cutting the clips…';
+  if (preset === 'B') $<HTMLDivElement>('done-sub').textContent = 'Still above the size limit, re-encoding smaller…';
+  if (preset === 'steps') $<HTMLDivElement>('done-sub').textContent = 'Adding the steps as chapters and subtitles…';
+  if (preset === 'clips') $<HTMLDivElement>('done-sub').textContent = 'Cutting the clips…';
 });
 
 void (async () => {

@@ -9,7 +9,7 @@
 <body>
   <!-- Icons: one symbol each, used as <svg class="icon"><use href="#i-name"></use></svg> (renderer.ts icon()). They
        are drawn in the text colour, so they look the same on every OS (no emoji or font glyphs). hud.html has its copy. -->
-  <svg hidden aria-hidden="true">
+  <svg class="sprite" width="0" height="0" aria-hidden="true">
     <symbol id="i-record" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-pause" viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" rx="0.75" fill="currentColor" stroke="none"/><rect x="9" y="3" width="3" height="10" rx="0.75" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2v9.6L13 8z" fill="currentColor" stroke="none"/></symbol>
@@ -199,41 +199,44 @@
       <datalist id="recent-configs"></datalist>
     </section>
 
-    <!-- Recording (moves to a floating HUD in R2) -->
+    <!-- Recording: what a tab or API recording shows; a window recording is driven from the floating HUD -->
     <section class="view" data-view="recording" hidden>
-      <div class="recording">
+      <div id="recording" class="recording" data-state="recording">
         <div class="rec-top">
-          <span class="rec-dot" aria-hidden="true"></span><span id="rec-timer" class="rec-timer">00:00</span>
-          <span id="rec-api" class="pill rec-api" data-result="api" hidden title="An API recording: no video, the HTTP calls made during each step are the evidence">API</span>
+          <span id="rec-state" class="state-chip" data-state="recording"><svg class="icon" aria-hidden="true"><use id="rec-state-icon" href="#i-record"></use></svg><span id="rec-state-text">Recording</span></span>
+          <span id="rec-timer" class="rec-timer" aria-label="Recorded time">00:00</span>
+          <span id="rec-source" class="rec-source"></span>
           <span id="rec-case" class="rec-case"></span>
           <span id="rec-progress" class="rec-progress"></span>
         </div>
+        <div id="rec-paused" class="rec-paused" hidden><svg class="icon" aria-hidden="true"><use href="#i-pause"></use></svg><span>Paused: nothing is being recorded. Resume to go on, then give the case its result.</span></div>
         <div class="rec-step">
           <div id="rec-position" class="label"></div>
           <div><span id="rec-keyword" class="kw"></span> <span id="rec-text"></span></div>
         </div>
         <div class="rec-body">
-          <div id="rec-steps" class="rec-steps"></div>
+          <div id="rec-steps" class="rec-steps" role="listbox" aria-label="Steps of this case"></div>
           <section id="rec-calls-box" class="rec-calls-box" aria-labelledby="rec-calls-title" hidden>
             <div class="rec-calls-head"><h2 id="rec-calls-title" class="label">Calls in this step</h2><span id="rec-calls-total" class="hint"></span></div>
             <ol id="rec-calls" class="rec-calls"></ol>
-            <div id="rec-calls-empty" class="hint">No calls in this step yet. Requests sent through rasto_request (or logged by the pytest plugin) appear here as they happen.</div>
+            <div id="rec-calls-empty" class="hint">No calls in this step yet. Calls sent through Rasto appear here as they happen.</div>
           </section>
         </div>
         <form id="note-form" class="note-form">
           <input id="note-text" type="text" maxlength="500" aria-label="Note for this step" placeholder="Add a note to this step (Ctrl+Alt+N), then Enter" autocomplete="off" spellcheck="true">
-          <button type="submit">Add note</button>
+          <button type="submit"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg><span>Add note</span></button>
         </form>
         <div class="rec-controls">
-          <button id="step-prev" type="button" aria-label="Previous step">◀</button>
-          <button id="step-next" type="button" aria-label="Next step">▶</button>
+          <button id="step-prev" type="button" class="icon-only" aria-label="Previous step" title="Previous step"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg></button>
+          <button id="step-next" type="button" class="icon-only" aria-label="Next step" title="Next step"><svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
           <span class="spacer"></span>
-          <button id="res-pass" type="button" class="result pass">✓ Pass</button>
-          <button id="res-fail" type="button" class="result fail">✗ Fail</button>
-          <button id="res-blocked" type="button" class="result blocked">⊘ Blocked</button>
+          <button id="res-pass" type="button" class="result pass"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span id="res-pass-label">Pass</span></button>
+          <button id="res-fail" type="button" class="result fail"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span>Fail</span></button>
+          <button id="res-blocked" type="button" class="result blocked"><svg class="icon" aria-hidden="true"><use href="#i-blocked"></use></svg><span>Blocked</span></button>
           <span class="spacer"></span>
-          <button id="pause" type="button">Ⅱ Pause</button>
-          <button id="stop" type="button" class="danger">■ Stop</button>
+          <button id="pause" type="button"><svg class="icon" aria-hidden="true"><use id="pause-icon" href="#i-pause"></use></svg><span id="pause-label">Pause</span></button>
+          <span class="divider" aria-hidden="true"></span>
+          <button id="stop" type="button" class="outline-danger"><svg class="icon" aria-hidden="true"><use href="#i-stop"></use></svg><span>Stop</span></button>
         </div>
       </div>
     </section>
@@ -302,23 +305,37 @@
       </div>
     </section>
 
-    <!-- Done -->
+    <!-- Done: what happened, what was saved, what to do next -->
     <section class="view" data-view="done" hidden>
       <div class="done-view" aria-live="polite">
-        <div id="done-icon" class="done-icon" aria-hidden="true">…</div>
-        <div id="done-title" class="done-title">Saving…</div>
-        <div id="done-notice" class="notice" hidden></div>
+        <div class="done-head">
+          <div id="done-icon" class="done-mark" data-outcome="saving" aria-hidden="true"><svg class="icon"><use id="done-icon-use" href="#i-clock"></use></svg></div>
+          <div>
+            <h1 id="done-title" class="done-title">Saving…</h1>
+            <div id="done-sub" class="done-sub"></div>
+          </div>
+        </div>
+        <div id="done-notice" class="notice" data-kind="warn" hidden></div>
+        <div id="done-error" class="notice" data-kind="error" hidden></div>
         <progress id="progress" max="1" value="0"></progress>
-        <code id="done-file" class="done-file"></code>
-        <div id="done-meta" class="hint"></div>
         <ol id="done-cases" class="queue"></ol>
-        <div id="done-testrail" class="done-testrail" hidden></div>
-        <div id="done-rumo" class="done-testrail" hidden></div>
+        <dl id="done-details" class="kv" hidden>
+          <div id="done-row-file"><dt id="done-file-label">File</dt><dd><code id="done-file" class="done-file"></code><span id="done-file-meta" class="dim"></span></dd></div>
+          <div id="done-row-folder"><dt>Folder</dt><dd><code id="done-folder"></code></dd></div>
+          <div id="done-row-evidence"><dt>Evidence</dt><dd id="done-evidence"></dd></div>
+          <div id="done-row-report"><dt>Report</dt><dd id="done-report"></dd></div>
+          <div id="done-row-testrail" hidden><dt>TestRail</dt><dd id="done-testrail" class="done-testrail"></dd></div>
+          <div id="done-row-rumo" hidden><dt>Rumo</dt><dd id="done-rumo" class="done-testrail"></dd></div>
+        </dl>
+        <div id="done-meta" class="hint" hidden></div>
+        <details id="done-raw" class="done-raw" hidden><summary>Technical details</summary><code id="done-raw-text"></code></details>
         <div class="done-actions">
+          <button id="open-report" type="button" class="primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-report"></use></svg><span>Open report</span></button>
           <button id="retry-save" type="button" class="primary" hidden>Try again</button>
-          <button id="show-folder" type="button">Show in folder</button>
+          <button id="show-folder" type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span>Show in folder</span></button>
+          <span class="spacer"></span>
           <button id="record-again" type="button">Record the same cases again</button>
-          <button id="new-run" type="button" class="primary">New run</button>
+          <button id="new-run" type="button">New run</button>
         </div>
       </div>
     </section>

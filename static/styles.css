@@ -275,8 +275,6 @@ main { min-height: 0; position: relative; }
 /* Recording view */
 .recording { flex: 1; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .rec-top { display: flex; align-items: center; gap: 12px; font-size: 14px; }
-.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
-.rec-dot.paused { animation: none; background: var(--muted); }
 .rec-timer { font-variant-numeric: tabular-nums; font-weight: 700; }
 .rec-case { font: 600 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
 .rec-progress { color: var(--muted); margin-left: auto; }
@@ -285,7 +283,6 @@ main { min-height: 0; position: relative; }
 /* An API recording: the steps and the current step's calls side by side. */
 .rec-body { flex: 1; display: flex; gap: 16px; min-height: 0; }
 .rec-body > * { flex: 1; min-width: 0; }
-.rec-api { min-width: 0; }
 .rec-calls-box { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
 .rec-calls-head { display: flex; align-items: baseline; gap: 10px; }
 .rec-calls-head .label { margin: 0; }
@@ -315,7 +312,6 @@ button.result.blocked { background: var(--blocked-fill); border-color: var(--blo
 
 /* Done */
 .done-view { margin: auto; width: min(100%, 720px); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.done-icon { font-size: 44px; line-height: 1; }
 .done-title { font-size: 20px; font-weight: 700; }
 .done-file { font-size: 13.5px; word-break: break-all; }
 .done-view progress { width: 100%; }
@@ -432,7 +428,7 @@ summary:focus-visible,
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .rec-dot { animation: none; }
+  .state-chip .icon { animation: none !important; }
   .source, .run { transition: none; }
   .source:hover:not(.selected) { transform: none; }
   button:active:not(:disabled) { transform: none; }
@@ -515,8 +511,9 @@ main { grid-row: 3; }
 /* ==== Shared pieces on the design tokens: icons and the state chip ==== */
 
 /* Icons: inline SVG from the sprite in index.html, drawn in the text colour. */
+/* The sprite itself takes no room (the hidden attribute does nothing on an svg). */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
-.icon.solid { fill: currentColor; stroke: none; }
 
 /* A state, always as a mark and a word. */
 .state-chip {
@@ -537,3 +534,113 @@ main { grid-row: 3; }
 .state-chip.small { height: 22px; min-width: 104px; padding: 0 8px 0 6px; font-size: var(--fs-caption); }
 .state-chip.small .icon { width: 14px; height: 14px; }
 
+
+/* ==== The run: the recording view, on the design tokens ==== */
+
+/* Buttons with an icon, in these views. */
+.recording button, .done-view button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--h-control); padding: 0 14px; border-radius: var(--r-control); font-size: var(--fs-row); }
+.recording button.link, .done-view button.link { display: inline; min-height: 0; padding: 0; }
+button.icon-only { width: var(--h-control); padding: 0; }
+button.outline-danger { border-color: var(--c-record); color: var(--c-record); background: var(--surface); font-weight: 600; }
+button.outline-danger:hover:not(:disabled) { background: var(--c-record-tint); }
+
+/* Recording view */
+.recording { gap: var(--sp-3); }
+.rec-top { gap: var(--sp-3); font-size: var(--fs-row); flex-wrap: wrap; }
+.rec-timer { font-size: var(--fs-card); font-weight: 700; font-variant-numeric: tabular-nums; }
+.rec-source { color: var(--muted); font-size: var(--fs-body); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-source b { color: var(--text); font-weight: 600; }
+.rec-case { font: 600 var(--fs-body) var(--font-mono); color: var(--text); margin-left: auto; }
+.rec-progress { color: var(--muted); font-size: var(--fs-body); margin-left: 0; }
+.rec-paused { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-control); background: var(--c-warn-tint); color: var(--c-warn); font-size: var(--fs-body); font-weight: 600; }
+.rec-step { border-radius: var(--r-card); padding: var(--sp-4) var(--sp-5); font-size: var(--fs-screen); font-weight: 600; line-height: 1.35; box-shadow: none; border-left: 4px solid var(--c-record); }
+.rec-step .label { font-size: var(--fs-caption); margin-bottom: var(--sp-1); }
+.recording[data-state="paused"] .rec-step, .recording[data-state="starting"] .rec-step { border-left-color: var(--c-warn); }
+.recording[data-state="api"] .rec-step { border-left-color: var(--c-info); }
+.rec-body { gap: var(--sp-4); }
+.rec-steps { padding: 2px; }
+.rec-steps .step-group { font-size: var(--fs-caption); margin: var(--sp-2) 0 var(--sp-1); }
+.rec-steps .step-line { font-size: var(--fs-body); padding: 6px var(--sp-3); border-radius: var(--r-control); display: flex; gap: 6px; align-items: baseline; }
+.rec-steps .step-line .mark { width: 14px; flex: none; color: var(--muted); }
+.rec-steps .step-line .mark .icon { width: 14px; height: 14px; }
+.rec-steps .step-line.current { background: var(--surface-2); font-weight: 600; box-shadow: inset 3px 0 0 var(--text); }
+.rec-steps .step-line.current .mark { color: var(--text); }
+.rec-steps .step-line .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }
+.rec-steps .step-line:focus-visible { outline-offset: -2px; }
+
+/* The calls of an API recording: method, status, address and time in columns; a failed call says so in words. */
+.rec-calls-box { border-radius: var(--r-card); padding: var(--sp-3) var(--sp-4); }
+.rec-calls-head .label { font-size: var(--fs-caption); }
+.rec-calls-head .hint { font-size: var(--fs-caption); }
+.rec-calls-head .hint.bad { color: var(--c-fail); font-weight: 600; }
+.rec-calls { gap: var(--sp-1); margin-top: var(--sp-2); padding: 0; }
+.rec-calls li { grid-template-columns: 52px 112px minmax(0, 1fr) 60px; gap: var(--sp-2); font-size: var(--fs-body); padding: 6px var(--sp-2); border-radius: var(--r-control); background: var(--surface-2); }
+.rec-calls li.group { display: block; background: none; padding: var(--sp-2) 0 0; font-size: var(--fs-caption); font-weight: 600; color: var(--muted); }
+.rec-calls li.group:first-child { padding-top: 0; }
+.rec-calls li.failed { background: var(--c-fail-tint); }
+.rec-calls .method { font: 700 var(--fs-caption) var(--font-mono); }
+.rec-calls .status { font: 700 var(--fs-caption) var(--font-mono); color: var(--c-pass); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.rec-calls .status .icon { width: 14px; height: 14px; }
+.rec-calls li.failed .status, .rec-calls li.failed .error, .rec-calls li.failed .expect { color: var(--c-fail); }
+.rec-calls .url { font-family: var(--font-mono); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-calls .ms { font-size: var(--fs-caption); text-align: right; font-variant-numeric: tabular-nums; }
+.rec-calls .error, .rec-calls .expect { grid-column: 2 / -1; font-size: var(--fs-caption); }
+.rec-calls .expect { color: var(--c-pass); }
+.rec-calls .where { grid-column: 2 / -1; font-size: var(--fs-caption); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.note-form { margin: 0; }
+.note-form input { min-height: var(--h-control); padding: 0 var(--sp-3); border-radius: var(--r-control); font-size: var(--fs-row); }
+.rec-controls { gap: var(--sp-2); flex-wrap: wrap; }
+.rec-controls .divider { width: 1px; align-self: stretch; background: var(--border); margin: 0 var(--sp-1); }
+.recording button.result:disabled { opacity: 0.4; }
+
+
+/* ==== The outcome: the Done screen, on the design tokens ==== */
+
+/* Done: what happened, in words, then what was saved, then one thing to do next. */
+.view[data-view="done"] { overflow: auto; }
+.done-view { align-items: stretch; text-align: left; gap: var(--sp-4); width: min(100%, 680px); }
+.done-head { display: flex; align-items: center; gap: var(--sp-4); }
+.done-mark { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--c-neutral-tint); color: var(--muted); }
+.done-mark .icon { width: 26px; height: 26px; stroke-width: 2; }
+.done-mark[data-outcome="pass"] { background: var(--c-pass-tint); color: var(--c-pass); }
+.done-mark[data-outcome="fail"], .done-mark[data-outcome="notsaved"] { background: var(--c-fail-tint); color: var(--c-fail); }
+.done-mark[data-outcome="blocked"], .done-mark[data-outcome="stopped"] { background: var(--c-warn-tint); color: var(--c-warn); }
+.done-title { font-size: var(--fs-outcome); font-weight: 700; line-height: 1.2; margin: 0; }
+.done-sub { font-size: var(--fs-row); color: var(--muted); margin-top: 2px; }
+.done-sub .icon { width: 14px; height: 14px; }
+.done-view .notice { display: flex; gap: var(--sp-2); align-items: flex-start; font-size: var(--fs-body); border-radius: var(--r-control); padding: var(--sp-3); background: var(--c-warn-tint); color: var(--text); }
+.done-view .notice .icon { color: var(--c-warn); margin-top: 1px; }
+.done-view .notice[data-kind="error"] { background: var(--c-fail-tint); }
+.done-view .notice[data-kind="error"] .icon { color: var(--c-fail); }
+.done-view .queue { margin: 0; gap: var(--sp-1); flex: none; }
+.done-view .queue li { border-radius: var(--r-control); padding: var(--sp-2) var(--sp-3); gap: var(--sp-3); }
+.done-view .queue .who { display: flex; gap: var(--sp-2); align-items: baseline; }
+.done-view .queue .who b { font-family: var(--font-mono); font-size: var(--fs-body); white-space: nowrap; }
+.done-view .queue .who div { font-size: var(--fs-body); }
+.kv { margin: 0; display: grid; gap: 0; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+.kv > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--sp-3); padding: 10px var(--sp-4); align-items: baseline; }
+/* A line between rows: only under a row that is shown. */
+.kv > div:not([hidden]) ~ div { border-top: 1px solid var(--border); }
+.kv dt { font-size: var(--fs-body); color: var(--muted); }
+.kv dd { margin: 0; font-size: var(--fs-body); min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px var(--sp-4); align-items: baseline; }
+.kv dd code { font-size: var(--fs-body); }
+.kv dd .fact .icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.kv dd .fact.bad { color: var(--c-fail); font-weight: 600; }
+.kv dd .fact.warn { color: var(--c-warn); font-weight: 600; }
+.kv dd .fact.ok { color: var(--c-pass); }
+.kv dd ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; flex-basis: 100%; }
+.kv dd .dim { color: var(--muted); }
+.done-raw { font-size: var(--fs-caption); color: var(--muted); }
+.done-raw summary { cursor: pointer; line-height: 24px; }
+.done-raw code { display: block; margin-top: var(--sp-1); overflow-wrap: anywhere; font-size: var(--fs-caption); }
+.done-view progress { height: 8px; }
+.done-actions { justify-content: flex-start; margin-top: 0; gap: var(--sp-2); }
+.done-actions .spacer { flex: 1; }
+.kv dd.done-testrail { display: block; width: auto; border: none; padding: 0; border-radius: 0; font-size: var(--fs-body); }
+.kv dd.done-testrail .label { text-transform: none; letter-spacing: 0; font-size: var(--fs-body); color: var(--text); margin: 0 0 var(--sp-1); }
+.kv dd.done-testrail li b .icon { width: 14px; height: 14px; }
+.done-view .hint { margin: 0; font-size: var(--fs-body); }
+
+/* The action bar takes no room on screens where it has no buttons and nothing to say. */
+.actionbar.hidden:has(.status:empty) { display: none; }
