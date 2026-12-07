@@ -42,6 +42,34 @@
     byId<HTMLButtonElement>('fail').hidden = s.guide;
     byId<HTMLButtonElement>('blocked').hidden = s.guide;
 
+    // Keycap hints: the last key on each result button; the keys all three share ("Ctrl+Alt") once, top right.
+    const combos = (['pass', 'fail', 'blocked'] as const).map((action) => (s.keys?.[action] ?? '').split('+').filter(Boolean));
+    const shared = combos.every((keys) => keys.length > 1 && keys.slice(0, -1).join('+') === combos[0].slice(0, -1).join('+'));
+    (['pass', 'fail', 'blocked'] as const).forEach((action, i) => {
+      const cap = byId(`key-${action}`);
+      const keys = combos[i];
+      // Without shared keys the whole hotkey wouldn't fit on a button: it is in the tooltip instead.
+      cap.hidden = !shared || !keys.length;
+      cap.textContent = keys[keys.length - 1] ?? '';
+      const name = action === 'pass' ? (s.guide ? 'Guide done' : 'This case passed') : action === 'fail' ? 'This case failed' : 'This case is blocked';
+      byId<HTMLButtonElement>(action).title = s.keys?.[action] ? `${name} (${s.keys[action]})` : name;
+    });
+    const hint = byId('keys-hint');
+    hint.hidden = !shared;
+    if (shared && hint.dataset.keys !== combos[0].slice(0, -1).join('+')) {
+      hint.dataset.keys = combos[0].slice(0, -1).join('+');
+      hint.textContent = '';
+      for (const key of combos[0].slice(0, -1)) {
+        const cap = document.createElement('kbd');
+        cap.textContent = key;
+        hint.append(cap, ' ');
+      }
+      hint.append('+ key');
+    }
+    for (const [id, action, label] of [['prev', 'previous', 'Previous step'], ['next', 'next', 'Next step'], ['note', 'note', 'Add a note to this step']] as const) {
+      describeButton(id, s.keys?.[action] ? `${label} (${s.keys[action]})` : label);
+    }
+
     const stepEl = byId('step');
     const remaining = s.countdownUntil ? Math.ceil((s.countdownUntil - Date.now()) / 1000) : 0;
     const counting = remaining > 0;

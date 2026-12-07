@@ -109,3 +109,11 @@ button.stop { background: #2c2c2e; border-color: #ff8078; color: #ff8078; }
 .row.note input { flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid #85858b; background: #2c2c2e; color: #fff; outline: none; }
 .row.note input:focus { border-color: #0a84ff; }
 .row.note[hidden] { display: none; }
+
+/* Keycap hints: the last key of each result's hotkey on its button; the keys they share are said once, top right. */
+kbd { font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; min-width: 18px; padding: 1px 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.28); color: #fff; text-align: center; }
+.keys-hint { font-size: 12px; }
+.keys-hint kbd { background: #2c2c2e; border: 1px solid #85858b; color: #f5f5f7; }
+.controls { gap: 6px; }
+.controls button { flex: none; padding: 0 8px; }
+.controls button.icon-only { padding: 0; }

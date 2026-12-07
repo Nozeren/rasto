@@ -30,6 +30,7 @@
     <span id="position" class="muted"></span>
     <span id="cases" class="muted"></span>
     <span class="grow"></span>
+    <span id="keys-hint" class="muted keys-hint" hidden></span>
     <button id="show-main" type="button" class="ghost" title="Show the main window" aria-label="Show the main window"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg></button>
   </div>
   <div id="step" class="step"></div>
@@ -37,9 +38,9 @@
     <button id="prev" type="button" class="icon-only" title="Previous step" aria-label="Previous step"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg></button>
     <button id="next" type="button" class="icon-only" title="Next step" aria-label="Next step"><svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
     <span class="grow"></span>
-    <button id="pass" type="button" class="result pass" title="This case passed"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span id="pass-label">Pass</span></button>
-    <button id="fail" type="button" class="result fail" title="This case failed"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span>Fail</span></button>
-    <button id="blocked" type="button" class="result blocked" title="This case is blocked"><svg class="icon" aria-hidden="true"><use href="#i-blocked"></use></svg><span>Blocked</span></button>
+    <button id="pass" type="button" class="result pass" title="This case passed"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span id="pass-label">Pass</span><kbd id="key-pass" hidden></kbd></button>
+    <button id="fail" type="button" class="result fail" title="This case failed"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span>Fail</span><kbd id="key-fail" hidden></kbd></button>
+    <button id="blocked" type="button" class="result blocked" title="This case is blocked"><svg class="icon" aria-hidden="true"><use href="#i-blocked"></use></svg><span>Blocked</span><kbd id="key-blocked" hidden></kbd></button>
     <span class="grow"></span>
     <button id="note" type="button" title="Add a note to this step"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg><span>Note</span></button>
     <button id="pause" type="button"><svg class="icon" aria-hidden="true"><use id="pause-icon" href="#i-pause"></use></svg><span id="pause-label">Pause</span></button>
