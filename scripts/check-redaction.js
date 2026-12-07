@@ -99,6 +99,13 @@ check('exchange: any HTTP token method; rasto_request keeps its list and refuses
   assert.throws(() => api.checkRequest({ url: 'file:///etc/passwd' }), /http or https/);
 });
 
+check('JSON body: duplicate keys never keep a secret the parser dropped', () => {
+  for (const body of ['{"password":"D-SECRET","password":null}', '{"token":"D-SECRET","token":7}', '{"a":{"secret":"D-SECRET","secret":false}}']) {
+    const stored = api.redactExchange(api.checkExchange({ request: { method: 'POST', url: 'http://h/', body, headers: { 'content-type': 'application/json' } }, response: { status: 200 } }), false);
+    noSecret(stored.request.body, body);
+  }
+});
+
 check('Keep secrets on: stored as it was (still capped)', () => {
   const stored = api.redactExchange(api.checkExchange({ request: { method: 'GET', url: 'http://h/x?token=KEPT' }, response: { status: 200, body: '{"password":"KEPT"}', headers: { 'content-type': 'application/json' } } }), true);
   assert.match(stored.request.url, /KEPT/);

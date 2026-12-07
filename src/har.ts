@@ -95,8 +95,10 @@ export function redactBody(text: string, mimeType: string): string {
     try {
       const parsed = JSON.parse(text) as unknown;
       const masked = JSON.stringify(redactJson(parsed));
-      // Nothing masked: keep the text byte for byte (spacing, key order, number formats).
-      return masked === JSON.stringify(parsed) ? text : masked;
+      // Nothing masked: keep the text byte for byte (spacing, key order, number formats). The raw text must also be
+      // clean to the scanner: JSON.parse keeps only the last of duplicate keys, so {"password":"x","password":null}
+      // parses clean while the text still holds the secret.
+      return masked === JSON.stringify(parsed) && redactJsonText(text) === text ? text : masked;
     } catch {
       return redactJsonText(text);
     }
