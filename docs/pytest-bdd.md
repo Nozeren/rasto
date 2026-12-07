@@ -76,17 +76,20 @@ plugin decides before the first step, so the right kind of recording starts:
 - While it runs, `requests.Session.send`, `httpx.Client.send` and `httpx.AsyncClient.send` are wrapped: each call is
   sent to Rasto with its method, URL, headers and body, the response's status, headers and body, when it started and
   how long it took, or the error when the call failed (connection refused, timeout). The test gets the library's own
-  response (or exception) untouched. The wrappers go in when the recording starts and come out when the case closes, so
-  calls made by fixtures cleaning up afterwards aren't part of it.
+  response (or exception) untouched, even if the plugin itself fails to describe a call (it warns instead). The
+  wrappers go in when the recording starts and come out when the case closes, so calls made by fixtures cleaning up
+  afterwards aren't part of it. A test that patches `send` itself (`monkeypatch.setattr(requests.Session, "send", …)`)
+  keeps its patch, and gets the library's original back afterwards.
 - A call that followed redirects is logged as one exchange per hop.
 - Rasto redacts secrets (authorization, cookies, tokens, passwords, card fields) before it stores anything; the plugin
-  sends the calls only to Rasto on 127.0.0.1, with the password of a `user:password@` URL taken out. The error text of a failed call is cleaned before it leaves the test too:
-  query strings and user:password are taken out of any URL in it (host, path and the kind of error stay), and it is
-  cut at 1 KB.
+  sends the calls only to Rasto on 127.0.0.1, with the password of a `user:password@` URL taken out. The error text of
+  a failed call is cleaned before it leaves the test too: query strings and user:password are taken out of any URL in
+  it (host, path and the kind of error stay), and it is cut at 1 KB.
 
 What it leaves, next to your video recordings and numbered the same way: the step log (`.json`, `kind: "api"`, each
 step with its calls), a `.har` with all of them, and the `.html` report, which opens on the failing step and its calls.
-History shows it with an **API** pill, and TestRail / Rumo posting attach the same files. With the example,
+History shows it with an **API** pill, and TestRail posting attaches the same files (Rumo gets the results, without
+attachments for now). With the example,
 `Delete a note` fails because the service answers 405: its report shows the `DELETE` and the 405 under *When I delete
 that note*.
 
@@ -99,7 +102,10 @@ Limits:
   noted by size only. A response read with `stream=True` (requests) or `client.stream()` (httpx), and a request body
   sent from a generator or file, show as *streamed body, not captured*: the plugin never reads a stream the test needs.
 - Calls are sent to Rasto as they finish, while the test waits a few milliseconds; with `httpx.AsyncClient` that happens
-  off the event loop.
+  off the event loop, under asyncio or trio.
+- Stopping the run with Ctrl-C stops the scenario's recording at the end of the session (the case gets no result), so
+  the next run doesn't find Rasto busy. If Rasto stays busy anyway, the plugin waits up to 2 minutes once, then only
+  5 s for each following scenario.
 - In a video recording (a scenario that uses `page`), `requests` / `httpx` calls aren't logged, before or after the page
   opens: the browser's own traffic is in that recording's `.har`. A page opened behind the steps' back (for example
   `request.getfixturevalue("page")` inside a step) isn't seen in time: that scenario stays an API recording, with a

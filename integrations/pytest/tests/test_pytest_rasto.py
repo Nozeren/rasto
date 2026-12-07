@@ -344,3 +344,130 @@ def test_error_text_keeps_host_path_and_kind_but_not_secrets():
     assert "s3cret" not in text and "session=abc" not in text
     assert pytest_rasto._error(OSError(f"at {url}"), url) == "OSError: at https://api.example/v1/users?[query removed]"
     assert len(pytest_rasto._error(OSError("x" * 5000))) == 1000
+
+
+def test_error_cleaning_is_fast_on_huge_messages():
+    import time
+    import pytest_rasto
+    for message in ("a" * 80_000, "http://" + "a" * 80_000 + "?q=1", ("x" * 50 + " ") * 2000, "a1+.-" * 20_000):
+        started = time.perf_counter()
+        text = pytest_rasto._error(OSError(message), "http://h/p?q=1")
+        assert time.perf_counter() - started < 0.5 and len(text) <= 1000
+
+
+def test_a_test_patching_send_keeps_its_patch_and_gets_the_original_back(pytester, fake_rasto):
+    result = run(pytester, """
+        Feature: Patched
+          Scenario: Patched
+            When I patch send
+          Scenario: Not patched
+            When I call
+        """, """
+        import requests, httpx
+        ORIGINAL = requests.Session.send
+        @when("I patch send")
+        def patch(monkeypatch, server):
+            fake = lambda session, request, **kwargs: "fake"
+            monkeypatch.setattr(requests.Session, "send", fake)
+            assert requests.get(server + "/json") == "fake"
+        @when("I call")
+        def call(server):
+            requests.get(server + "/json?second")
+        def test_after(server):
+            assert requests.Session.send is ORIGINAL
+            requests.get(server + "/json?outside")
+        """)
+    result.assert_outcomes(passed=3)
+    patched, second = fake_rasto.recordings
+    assert patched["exchanges"] == [] and patched["result"] == "pass"
+    # Captured once, not twice (no stacked wrappers), and nothing outside a scenario.
+    assert [e["request"]["url"].rsplit("?", 1)[-1] for e in second["exchanges"]] == ["second"]
+
+
+def test_the_library_s_own_exception_reaches_the_test_even_when_describing_the_call_fails(pytester, fake_rasto):
+    result = run(pytester, """
+        Feature: Errors
+          Scenario: Errors
+            When I misuse the libraries
+        """, """
+        import requests, httpx, pytest_rasto
+        @when("I misuse the libraries")
+        def misuse(server, monkeypatch):
+            with pytest.raises(ValueError, match="PreparedRequests"):
+                requests.Session().send(requests.Request("GET", server + "/json"))
+            def broken(*args):
+                raise RuntimeError("describing failed")
+            monkeypatch.setattr(pytest_rasto, "_requests_request", broken)
+            monkeypatch.setattr(pytest_rasto, "_httpx_request", broken)
+            with pytest.raises(requests.ConnectionError):
+                requests.get("http://127.0.0.1:9/x", timeout=2)
+            with pytest.raises(httpx.ConnectError):
+                httpx.get("http://127.0.0.1:9/x")
+            assert requests.get(server + "/json").json() == {"hello": "world"}
+            assert httpx.get(server + "/json").json() == {"hello": "world"}
+        """, "-s")
+    result.assert_outcomes(passed=1)
+    assert result.stderr.str().count("could not describe an HTTP call") >= 1
+
+
+def test_httpx_async_under_trio(pytester, fake_rasto):
+    pytest.importorskip("trio")
+    result = run(pytester, """
+        Feature: Trio
+          Scenario: Trio
+            When I call under trio
+        """, """
+        import httpx, trio
+        @when("I call under trio")
+        def under_trio(server):
+            async def calls():
+                async with httpx.AsyncClient() as client:
+                    assert (await client.get(server + "/json")).status_code == 200
+                    with pytest.raises(httpx.ConnectError):
+                        await client.get("http://127.0.0.1:9/x")
+            trio.run(calls)
+        """, "-s")
+    result.assert_outcomes(passed=1)
+    good, bad = fake_rasto.exchanges()
+    assert good["response"]["status"] == 200 and bad["error"].startswith("ConnectError")
+    assert "could not" not in result.stderr.str()
+
+
+def test_ctrl_c_mid_scenario_stops_the_recording(pytester, fake_rasto):
+    result = run(pytester, """
+        Feature: Interrupted
+          Scenario: Interrupted
+            When I call
+            And the user presses Ctrl-C
+            Then nothing
+        """, """
+        import requests
+        @when("I call")
+        def call(server):
+            requests.get(server + "/json")
+        @when("the user presses Ctrl-C")
+        def interrupt():
+            raise KeyboardInterrupt
+        @then("nothing")
+        def nothing():
+            pass
+        """)
+    assert "KeyboardInterrupt" in result.stdout.str()
+    [recording] = fake_rasto.recordings
+    assert recording["result"] == "stop" and len(recording["exchanges"]) == 1
+    assert fake_rasto.recording is None
+
+
+def test_a_recording_that_ended_by_itself_says_which_view_rasto_is_in(pytester, fake_rasto):
+    fake_rasto.lose_recordings = True
+    result = run(pytester, """
+        Feature: Lost
+          Scenario: Lost
+            Then it fails
+        """, """
+        @then("it fails")
+        def fails():
+            assert False
+        """, "-s")
+    result.assert_outcomes(failed=1)
+    assert "could not close the case as fail: Not recording (Rasto's view: save)" in result.stderr.str()

@@ -18,13 +18,12 @@ the project has them, and only while an API recording runs.
 """
 from __future__ import annotations
 
-import asyncio
+import contextvars
 import json
 import os
 import re
 import sys
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -117,6 +116,8 @@ class _Rasto:
     def exchange(self, exchange: dict) -> dict:
         return self._call("POST", "/exchange", exchange)
 
+    busy = False  # Rasto stayed busy for a whole wait once: don't wait 2 minutes again for each scenario
+
     def wait(self, until, timeout: float = 120) -> dict:
         """Polls the status until ``until(status)`` holds (or the timeout passes) and returns the last status."""
         deadline = time.monotonic() + timeout
@@ -129,6 +130,16 @@ class _Rasto:
 
 def _idle(status: dict) -> bool:
     return not status.get("recording") and not status.get("compressing")
+
+
+def _wait_idle(rasto: _Rasto) -> bool:
+    """Waits for Rasto to be free for the next recording: up to 2 minutes, or 5 s once it has been busy that long."""
+    status = rasto.wait(_idle, timeout=5 if rasto.busy else 120)
+    if _idle(status):
+        rasto.busy = False
+        return True
+    rasto.busy = True
+    return False
 
 
 def _warn(message: str) -> None:
@@ -147,10 +158,11 @@ class _Case:
         backgrounds = (feature.background, getattr(getattr(scenario, "rule", None), "background", None))
         self.background = sum(len(background.steps) for background in backgrounds if background is not None)
         self.started = -1  # index in self.steps of the step pytest-bdd is running
+        self.finished = 0  # steps that ran to the end
         self.api = False  # an API recording (no page) rather than a video one
         self.recording = False
         self.closed = False
-        self.capture: _Capture | None = None
+        self.capturing = False
         self.refused = False  # Rasto refused an exchange (warned once)
 
     def feature_text(self) -> str:
@@ -194,7 +206,8 @@ def _close(rasto: _Rasto, case: _Case, result: str) -> None:
         _stop_capture(case)
         answer = rasto.control(result)
         if not answer.get("ok"):
-            _warn(f"could not close the case as {result}: {answer.get('error')}")
+            view = f" (Rasto's view: {answer['view']})" if answer.get("view") else ""
+            _warn(f"could not close the case as {result}: {answer.get('error')}{view}")
 
 
 def _record_feature(rasto: _Rasto, case: _Case, tab: str | None, request) -> dict:
@@ -310,7 +323,8 @@ def _requests_response_headers(response) -> list[list[str]]:
     return _headers(response.headers)
 
 
-_URL = re.compile(r"(?P<start>[a-z][a-z0-9+.-]*://)(?P<user>[^\s/@'\"]+@)?(?P<rest>[^\s?#'\"]*)(?P<query>\?(?!\[query removed\])[^\s#'\"]*)?", re.I)
+# The lookbehind makes a scheme start only where a word starts, so a long run of letters is scanned once (linear).
+_URL = re.compile(r"(?<![a-z0-9+.-])(?P<start>[a-z][a-z0-9+.-]{0,30}://)(?P<user>[^\s/@'\"]+@)?(?P<rest>[^\s?#'\"]*)(?P<query>\?(?!\[query removed\])[^\s#'\"]*)?", re.I)
 _MAX_ERROR = 1000
 
 
@@ -318,7 +332,12 @@ def _error(error: BaseException, url: str | None = None) -> str:
     """The exception's type and message, without what may hold secrets: query strings (``?token=…``) and user:password
     in URLs, whether the message has the whole URL or, like urllib3, only its path. Host, path and the kind of error
     stay, and it is capped at about 1 KB."""
-    message = f"{type(error).__name__}: {error}"
+    try:
+        message = f"{type(error).__name__}: {error}"
+    except Exception:  # an exception whose str() fails
+        message = type(error).__name__
+    # Cut before cleaning, so a huge message (a quoted body, a long path) costs nothing; cut again after.
+    message = message[: _MAX_ERROR * 4]
     if url:
         parts = urllib.parse.urlsplit(str(url))
         if parts.username or parts.password:
@@ -404,119 +423,167 @@ def _exchanges(hops, started: float, total_ms: float, describe_request, describe
     return exchanges
 
 
-class _Capture:
-    """Sends every HTTP call made through requests or httpx to ``sink`` while installed. The patched ``send`` methods
-    pass their arguments through and return the library's own response (or raise its exception) untouched."""
+# The wrapper of each patched send, found by its ``_rasto`` mark. A wrapper only captures while ``_sink`` holds the
+# open case's sink; otherwise (between scenarios, or left in place by a test's own monkeypatch) it just calls the
+# original. ``_INSIDE`` stops a call from being captured twice (requests' redirects call send again; a test's patch may
+# wrap ours).
+_INSIDE: contextvars.ContextVar = contextvars.ContextVar("rasto_inside", default=False)
+_sink = None  # the open case's sink, or None
+_warned: set[str] = set()
 
-    def __init__(self, sink) -> None:
-        self.sink = sink
-        self.saved: list[tuple[type, str, object, object]] = []
-        self.nested = threading.local()  # requests calls send() again for each redirect: report the outer call only
 
-    def _send(self, exchanges: list[dict]) -> None:
-        for exchange in exchanges:
-            try:
-                self.sink(exchange)
-            except Exception as error:  # never let the evidence break the test
-                _warn(f"could not send an HTTP call to Rasto: {error}")
+def _warn_once(key: str, message: str) -> None:
+    if key not in _warned:
+        _warned.add(key)
+        _warn(message)
 
-    def _patch(self, owner: type, name: str, wrapper) -> None:
-        original = owner.__dict__[name]
+
+def _deliver(exchanges) -> None:
+    """Sends the exchanges built by ``exchanges()`` to the open case; never raises (the evidence must not break the
+    test)."""
+    sink = _sink
+    if sink is None:
+        return
+    try:
+        built = exchanges()
+    except Exception as error:
+        _warn_once(f"describe {type(error).__name__}", f"could not describe an HTTP call for Rasto: {_error(error)}")
+        return
+    for exchange in built:
+        try:
+            sink(exchange)
+        except Exception as error:
+            _warn_once("send", f"could not send an HTTP call to Rasto: {_error(error)}")
+
+
+async def _deliver_async(exchanges) -> None:
+    """``_deliver`` off the event loop (anyio's worker thread, so asyncio and trio both work), or inline if that fails."""
+    if _sink is None:
+        return
+    try:
+        import anyio.to_thread
+        await anyio.to_thread.run_sync(_deliver, exchanges)
+    except Exception:
+        _deliver(exchanges)
+
+
+def _requests_wrapper(original):
+    def send(session, request, **kwargs):
+        if _sink is None or _INSIDE.get():
+            return original(session, request, **kwargs)
+        token = _INSIDE.set(True)
+        started, clock = time.time(), time.perf_counter()
+        try:
+            response = original(session, request, **kwargs)
+        except BaseException as error:
+            if isinstance(error, Exception):
+                _deliver(lambda error=error: [{
+                    "request": _requests_request(request), "startedAt": _iso(started),
+                    "timeMs": round((time.perf_counter() - clock) * 1000, 1), "error": _error(error, request.url),
+                }])
+            raise
+        finally:
+            _INSIDE.reset(token)
+        total = (time.perf_counter() - clock) * 1000
+        _deliver(lambda: _exchanges([*(response.history or []), response], started, total, _requests_request,
+                                    _requests_response))
+        return response
+
+    return send
+
+
+def _httpx_exchanges(request, response, started, clock, error=None) -> list[dict]:
+    total = (time.perf_counter() - clock) * 1000
+    if error is not None:
+        return [{"request": _httpx_request(request), "startedAt": _iso(started), "timeMs": round(total, 1),
+                 "error": _error(error, str(request.url))}]
+    return _exchanges([*(response.history or []), response], started, total, _httpx_request, _httpx_response)
+
+
+def _httpx_wrapper(original):
+    def send(client, request, *args, **kwargs):
+        if _sink is None or _INSIDE.get():
+            return original(client, request, *args, **kwargs)
+        token = _INSIDE.set(True)
+        started, clock = time.time(), time.perf_counter()
+        try:
+            response = original(client, request, *args, **kwargs)
+        except Exception as error:
+            _deliver(lambda error=error: _httpx_exchanges(request, None, started, clock, error))
+            raise
+        finally:
+            _INSIDE.reset(token)
+        _deliver(lambda: _httpx_exchanges(request, response, started, clock))
+        return response
+
+    return send
+
+
+def _httpx_async_wrapper(original):
+    async def send(client, request, *args, **kwargs):
+        if _sink is None or _INSIDE.get():
+            return await original(client, request, *args, **kwargs)
+        token = _INSIDE.set(True)
+        started, clock = time.time(), time.perf_counter()
+        try:
+            response = await original(client, request, *args, **kwargs)
+        except Exception as error:
+            _INSIDE.reset(token)
+            token = None
+            # Before the test gets the exception or the response, so the call lands under its step.
+            await _deliver_async(lambda error=error: _httpx_exchanges(request, None, started, clock, error))
+            raise
+        finally:
+            if token is not None:
+                _INSIDE.reset(token)
+        await _deliver_async(lambda: _httpx_exchanges(request, response, started, clock))
+        return response
+
+    return send
+
+
+def _targets():
+    """(class, attribute, wrapper factory) of each send to wrap, for the libraries the project has."""
+    targets = []
+    try:
+        import requests
+        targets.append((requests.Session, "send", _requests_wrapper))
+    except ImportError:
+        pass
+    try:
+        import httpx
+        targets += [(httpx.Client, "send", _httpx_wrapper), (httpx.AsyncClient, "send", _httpx_async_wrapper)]
+    except ImportError:
+        pass
+    return targets
+
+
+def _install() -> None:
+    for owner, name, factory in _targets():
+        current = owner.__dict__.get(name)
+        if getattr(current, "_rasto", False):
+            continue  # ours already (e.g. put back by a test's monkeypatch): it captures again now
+        wrapper = factory(current)
         wrapper._rasto = True
-        self.saved.append((owner, name, original, wrapper))
+        wrapper._rasto_original = current
         setattr(owner, name, wrapper)
 
-    def install(self) -> None:
-        capture = self
-        try:
-            import requests
-        except ImportError:
-            requests = None
-        if requests is not None:
-            requests_send = requests.Session.send
 
-            def send(session, request, **kwargs):
-                depth = getattr(capture.nested, "depth", 0)
-                if depth:
-                    return requests_send(session, request, **kwargs)
-                capture.nested.depth = 1
-                started, clock = time.time(), time.perf_counter()
-                try:
-                    response = requests_send(session, request, **kwargs)
-                except Exception as error:
-                    capture._send([{
-                        "request": _requests_request(request), "startedAt": _iso(started),
-                        "timeMs": round((time.perf_counter() - clock) * 1000, 1), "error": _error(error, request.url),
-                    }])
-                    raise
-                finally:
-                    capture.nested.depth = 0
-                try:
-                    hops = [*(response.history or []), response]
-                    total = (time.perf_counter() - clock) * 1000
-                    capture._send(_exchanges(hops, started, total, _requests_request, _requests_response))
-                except Exception as error:
-                    _warn(f"could not describe an HTTP call for Rasto: {error}")
-                return response
-
-            self._patch(requests.Session, "send", send)
-
-        try:
-            import httpx
-        except ImportError:
-            httpx = None
-        if httpx is not None:
-            client_send, async_send = httpx.Client.send, httpx.AsyncClient.send
-
-            def describe(request, response, started, clock, error=None) -> list[dict]:
-                total = (time.perf_counter() - clock) * 1000
-                if error is not None:
-                    return [{"request": _httpx_request(request), "startedAt": _iso(started), "timeMs": round(total, 1),
-                             "error": _error(error, str(request.url))}]
-                hops = [*(response.history or []), response]
-                return _exchanges(hops, started, total, _httpx_request, _httpx_response)
-
-            def sync_send(client, request, *args, **kwargs):
-                started, clock = time.time(), time.perf_counter()
-                try:
-                    response = client_send(client, request, *args, **kwargs)
-                except Exception as error:
-                    capture._send(describe(request, None, started, clock, error))
-                    raise
-                try:
-                    capture._send(describe(request, response, started, clock))
-                except Exception as error:
-                    _warn(f"could not describe an HTTP call for Rasto: {error}")
-                return response
-
-            async def asynchronous_send(client, request, *args, **kwargs):
-                started, clock = time.time(), time.perf_counter()
-                try:
-                    response = await async_send(client, request, *args, **kwargs)
-                except Exception as error:
-                    await asyncio.to_thread(capture._send, describe(request, None, started, clock, error))
-                    raise
-                try:
-                    exchanges = describe(request, response, started, clock)
-                    # Off the event loop, but before the test gets the response, so the call lands under its step.
-                    await asyncio.to_thread(capture._send, exchanges)
-                except Exception as error:
-                    _warn(f"could not describe an HTTP call for Rasto: {error}")
-                return response
-
-            self._patch(httpx.Client, "send", sync_send)
-            self._patch(httpx.AsyncClient, "send", asynchronous_send)
-
-    def uninstall(self) -> None:
-        while self.saved:
-            owner, name, original, wrapper = self.saved.pop()
-            if owner.__dict__.get(name) is wrapper:
-                setattr(owner, name, original)
-            else:
-                _warn(f"{owner.__module__}.{owner.__name__}.{name} was replaced while recording; left as it is")
+def _uninstall() -> None:
+    """Puts each original back where our wrapper is still in place. Where a test has put its own patch over ours, the
+    test's patch is left alone; our wrapper (if the test puts it back) passes calls through, and is removed at the end
+    of the session."""
+    global _sink
+    _sink = None
+    for owner, name, _ in _targets():
+        current = owner.__dict__.get(name)
+        if getattr(current, "_rasto", False):
+            setattr(owner, name, current._rasto_original)
 
 
 def _start_capture(rasto: _Rasto, case: _Case) -> None:
+    global _sink
+
     def sink(exchange: dict) -> None:
         if case.closed:
             return
@@ -525,14 +592,15 @@ def _start_capture(rasto: _Rasto, case: _Case) -> None:
             case.refused = True
             _warn(f"Rasto refused an HTTP call of {case.scenario.name!r}: {answer.get('error')}")
 
-    case.capture = _Capture(sink)
-    case.capture.install()
+    _install()
+    _sink = sink
+    case.capturing = True
 
 
 def _stop_capture(case: _Case) -> None:
-    if case.capture is not None:
-        case.capture.uninstall()
-        case.capture = None
+    if getattr(case, "capturing", False):
+        case.capturing = False
+        _uninstall()
 
 
 # --- Hooks ----------------------------------------------------------------------------------------------------------------
@@ -588,8 +656,7 @@ def pytest_bdd_before_scenario(request, feature, scenario) -> None:
 
 def _start_api(rasto: _Rasto, case: _Case, request) -> None:
     """A scenario without a page: an API recording from its first step, with its HTTP calls."""
-    status = rasto.wait(_idle)
-    if not _idle(status):
+    if not _wait_idle(rasto):
         _warn(f"Rasto is still busy with the previous recording; {case.scenario.name!r} is not recorded")
         return
     answer = _record_feature(rasto, case, None, request)
@@ -627,8 +694,7 @@ def _start(rasto: _Rasto, case: _Case, page, request) -> None:
     title = f"rasto-{uuid.uuid4().hex[:12]}"
     page.evaluate("title => { document.title = title; }", title)
 
-    status = rasto.wait(_idle)
-    if not _idle(status):
+    if not _wait_idle(rasto):
         _warn(f"Rasto is still busy with the previous recording; {case.scenario.name!r} is not recorded")
         return
 
@@ -656,10 +722,17 @@ def pytest_bdd_step_func_lookup_error(request, feature, scenario, step, exceptio
         _close(rasto, case, "blocked")
 
 
+def pytest_bdd_after_step(request, feature, scenario, step, step_func, step_func_args) -> None:
+    case = _cases.get(request.node.nodeid)
+    if case:
+        case.finished += 1
+
+
 def pytest_bdd_after_scenario(request, feature, scenario) -> None:
-    # Called after a failure too (pytest-bdd calls it in a finally): only a case still open passed.
+    # Called after a failure or an interruption too (pytest-bdd calls it in a finally): the case passed only if every
+    # step ran to the end. Ctrl-C leaves it open, for the session's end to stop.
     rasto, case = _rasto(request), _cases.get(request.node.nodeid)
-    if rasto and case:
+    if rasto and case and case.finished == len(case.steps):
         _close(rasto, case, "pass")
 
 
@@ -679,6 +752,17 @@ def pytest_runtest_teardown(item, nextitem):
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
     rasto = session.config.stash.get(_RASTO, None)
+    # A scenario interrupted (Ctrl-C) never reaches its teardown: stop its recording, so the next run doesn't find
+    # Rasto busy with it.
+    for case in list(_cases.values()):
+        _stop_capture(case)
+        if rasto and case.recording and not case.closed:
+            case.closed = True
+            answer = rasto.control("stop")
+            if not answer.get("ok"):
+                _warn(f"could not stop the recording of {case.scenario.name!r}: {answer.get('error')}")
+    _cases.clear()
+    _uninstall()  # a wrapper a test's monkeypatch put back after the case closed
     if rasto:
         # Rasto compresses the last video after it stops; don't let the run end (and maybe Rasto quit) before that.
         rasto.wait(lambda status: not status.get("compressing"), timeout=300)

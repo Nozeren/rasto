@@ -25,6 +25,7 @@ class FakeRasto:
         self.recording: dict | None = None  # {"api", "step", "body"}
         self.recordings: list[dict] = []  # each: the /record body, "steps" visited, "exchanges", "result"
         self.refuse_exchanges = False
+        self.lose_recordings = False  # a recording ends by itself right after it starts (like the no-picture abort)
 
     # What the tests look at.
     def exchanges(self, index: int | None = None) -> list[dict]:
@@ -45,10 +46,12 @@ class FakeRasto:
                 feature = Path(body["feature"]).read_text(encoding="utf-8")
                 self.recording = {"step": 1, "body": body, "feature": feature, "exchanges": [], "result": None}
                 self.recordings.append(self.recording)
+                if self.lose_recordings:
+                    self.recording = None
                 return 200, {"ok": True}
             if (method, path) == ("POST", "/control"):
                 if not current:
-                    return 409, {"ok": False, "error": "not recording"}
+                    return 409, {"ok": False, "error": "Not recording", "view": "save"}
                 action = body["action"]
                 if action == "next":
                     current["step"] += 1
