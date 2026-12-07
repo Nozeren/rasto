@@ -200,7 +200,7 @@ function createWindow(): void {
 // Recording HUD: a small always-on-top bar shown while recording, kept out of screen captures. The main window keeps
 // compositing and recording while hidden (backgroundThrottling is off); the HUD only displays state and sends actions.
 
-const HUD_WIDTH = 660;
+const HUD_WIDTH = 690;
 /** Two rows of controls and the step, which is two lines high (hud.css .step). */
 const HUD_HEIGHT = 146;
 

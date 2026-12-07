@@ -99,7 +99,7 @@ button.fail { background: #cf3137; }
 button.blocked { background: #a85c00; }
 /* Stop ends the run: apart from Pause, and outlined, so it is not the button the hand finds first. */
 button.stop { background: #2c2c2e; border-color: #ff8078; color: #ff8078; }
-.divider { width: 1px; align-self: stretch; background: #48484a; margin: 0 2px; }
+.divider { width: 1px; align-self: stretch; background: #636366; margin: 0 6px; }
 
 /* Countdown before recording starts */
 .count { display: inline-block; min-width: 22px; font-size: 16px; line-height: 1; font-weight: 800; color: #ff8078; font-variant-numeric: tabular-nums; }
@@ -112,8 +112,11 @@ button.stop { background: #2c2c2e; border-color: #ff8078; color: #ff8078; }
 
 /* Keycap hints: the last key of each result's hotkey on its button; the keys they share are said once, top right. */
 kbd { font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; min-width: 18px; padding: 1px 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.28); color: #fff; text-align: center; }
-.keys-hint { font-size: 12px; }
+.keys-hint { font-size: 12px; color: #d1d1d6; }
 .keys-hint kbd { background: #2c2c2e; border: 1px solid #85858b; color: #f5f5f7; }
 .controls { gap: 6px; }
 .controls button { flex: none; padding: 0 8px; }
 .controls button.icon-only { padding: 0; }
+
+/* The browser's own placeholder grey is 3:1 here: the bar's muted text colour instead (AA). */
+::placeholder { color: #a1a1a6; opacity: 1; }
