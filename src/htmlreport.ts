@@ -89,6 +89,7 @@ const ICONS: Record<string, string> = {
   blocked: '<circle cx="8" cy="8" r="5.5"/><path d="M4.2 11.8l7.6-7.6"/>',
   dash: '<path d="M4 8h8"/>',
   warn: '<path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.2v.1"/>',
+  error: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8v3.8M8 11v.1"/>',
   note: '<path d="M3 13l.6-3 7.2-7.2a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2L6 12.4z"/>',
   api: '<path d="M3 6h9L9.5 3.5M13 10H4l2.5 2.5"/>',
   right: '<path d="M6 3.5L10.5 8 6 12.5"/>',
@@ -238,15 +239,16 @@ function outcomeOf(log: StepLog, empty: string): Outcome {
 /** The cases by result, each as a word and a mark. */
 function countChips(o: Outcome): string {
   return [
+    // The app's order everywhere: passed, failed, blocked, without a result.
+    o.passed ? chip('pass', 'check', `${o.passed} passed`) : '',
     o.failed ? chip('fail', 'x', `${o.failed} failed`) : '',
     o.blocked ? chip('blocked', 'blocked', `${o.blocked} blocked`) : '',
     o.none ? chip('stopped', 'dash', `${o.none} without a result`) : '',
-    o.passed ? chip('pass', 'check', `${o.passed} passed`) : '',
   ].join('');
 }
 
 /** Evidence counted (console, network, calls): the warning mark and colour only when something in it failed. */
-const evidenceChip = (text: string, bad: boolean) => (bad ? chip('fail', 'warn', text) : `<span class="state-chip" data-state="none">${escape(text)}</span>`);
+const evidenceChip = (text: string, bad: boolean) => (bad ? chip('fail', 'error', text) : `<span class="state-chip" data-state="none">${escape(text)}</span>`);
 
 function whenOf(log: StepLog): string {
   const started = new Date(log.startedAt);
@@ -343,7 +345,7 @@ const STYLE = `  :root{${LIGHT};--accent-fill:#0060c0;--fs-caption:12px;--fs-bod
   @media (prefers-color-scheme:dark){:root{${DARK}}}
   *{box-sizing:border-box} [hidden]{display:none!important}
   body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-row)/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-  main{max-width:1440px;margin:0 auto;padding:24px 16px 48px} main.api{max-width:1200px}
+  main{max-width:1280px;margin:0 auto;padding:24px 16px 48px} main.api{max-width:1200px}
   .sprite{position:absolute;width:0;height:0;overflow:hidden}
   .icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
   .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -360,7 +362,7 @@ const STYLE = `  :root{${LIGHT};--accent-fill:#0060c0;--fs-caption:12px;--fs-bod
   .meta{color:var(--muted);font-size:var(--fs-body);overflow-wrap:anywhere}
   .bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:start;margin:16px 0}
   .chips{display:flex;flex-wrap:wrap;gap:8px} .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
-  .copy-hint{grid-column:1 / -1;text-align:right;color:var(--muted);font-size:var(--fs-caption)}
+  .copy-hint{grid-column:1 / -1;text-align:right;color:var(--muted);font-size:var(--fs-caption)} .copy-hint:empty{display:none}
   /* A state, always as a mark and a word (the app's state chip). */
   .state-chip{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:2px 8px 2px 6px;border-radius:4px;font-size:var(--fs-caption);font-weight:700;white-space:nowrap;background:var(--c-neutral-tint);color:var(--text)}
   .state-chip[data-state="none"]{padding-left:8px;font-weight:600} .state-chip .icon{width:14px;height:14px}
@@ -383,9 +385,10 @@ const STYLE = `  :root{${LIGHT};--accent-fill:#0060c0;--fs-caption:12px;--fs-bod
   .sub{font-size:var(--fs-body);margin:12px 0 4px;font-weight:600}
   .lines{font-size:var(--fs-body)} .lines li{display:flex;gap:8px;align-items:baseline;padding:1px 0;overflow-wrap:anywhere} .lines .label{min-width:92px;margin:0;flex:none}
   .problem .actions{justify-content:flex-start;margin-top:12px}
-  .env{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 16px;margin:0 0 16px}
-  .env h2{font-size:var(--fs-caption);color:var(--muted);margin:0 0 8px}
-  .env dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 24px;margin:0} .env dt{font-size:var(--fs-caption);color:var(--muted)} .env dd{margin:0;font-size:var(--fs-body);overflow-wrap:anywhere}
+  /* One compact block of labelled facts: it must not push the video down. */
+  .env{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 16px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 16px;margin:0 0 16px;font-size:var(--fs-caption)}
+  .env h2{font-size:var(--fs-caption);font-weight:700;color:var(--text);margin:0}
+  .env dl{display:flex;flex-wrap:wrap;gap:2px 16px;margin:0;min-width:0} .env dl div{display:flex;gap:4px;min-width:0} .env dt{color:var(--muted)} .env dt::after{content:":"} .env dd{margin:0;overflow-wrap:anywhere}
   .help{color:var(--muted);font-size:var(--fs-body);margin:0 0 12px}
   /* The video stays in view while the steps scroll: beside them on a wide screen, above them (capped) on a narrow one.
      Its controls are under the picture, never over it: the step label is at the bottom of the frame. */
@@ -470,8 +473,8 @@ ${p.style}</style></head>
 <header><div class="brand">${icon('record')}${escape(p.brand)}</div>
 <div class="outcome" data-state="${p.outcome.state}"><span class="mark">${icon(p.outcome.mark)}</span><div><h1>${escape(p.outcome.headline)}</h1><div class="meta">${p.meta}</div></div></div>
 <div class="bar"><div class="chips">${p.chips}</div>
-<div class="actions">${p.failures ? `<button class="btn" id="next-fail" type="button" title="Scroll to the next step with an error or a failure">${icon('down')}<span>Next failure<span id="next-fail-n"></span></span></button>` : ''}<button class="btn" id="copy" type="button">${icon('copy')}Copy summary</button></div>
-<div class="copy-hint" id="copy-hint" role="status" data-idle="${escape(p.copies)}">${escape(p.copies)}</div></div></header>
+<div class="actions">${p.failures ? `<button class="btn" id="next-fail" type="button" title="Scroll to the next step with an error or a failure">${icon('down')}<span>Next failure<span id="next-fail-n"></span></span></button>` : ''}<button class="btn" id="copy" type="button" title="${escape(p.copies)}">${icon('copy')}Copy summary</button></div>
+<div class="copy-hint" id="copy-hint" role="status" data-idle=""></div></div></header>
 ${p.body}
 <textarea id="summary-text" hidden readonly>${escape(p.summary)}</textarea>
 </main>
