@@ -200,7 +200,9 @@ function problemLines(c: LogCase, byStep: Map<LogStep, HistoryRequest[]>, max = 
       ...e.failed.map((r) => ({ at: r.at, html: `${timeButton(r.at)}${where}<span class="err">${icon('x')}<span class="vh">Request failed: </span>${escape(requestText(r))}</span>` })),
     ];
   });
-  return lines.sort((a, b) => b.at - a.at).slice(0, max).map((l) => l.html);
+  // Lines of the same moment are one group: the time is shown on the first only.
+  return lines.sort((a, b) => b.at - a.at).slice(0, max).map((l, i, all) =>
+    i > 0 && all[i - 1].at === l.at ? l.html.replace(/^<button class="t"[^>]*>[^<]*<\/button>/, '<span class="t same"></span>') : l.html);
 }
 
 /** What the run came to, in the words of the app's Done screen. */
@@ -248,7 +250,10 @@ function countChips(o: Outcome): string {
 }
 
 /** Evidence counted (console, network, calls): the warning mark and colour only when something in it failed. */
-const evidenceChip = (text: string, bad: boolean) => (bad ? chip('fail', 'error', text) : `<span class="state-chip" data-state="none">${escape(text)}</span>`);
+const evidenceChip = (text: string, bad: boolean) =>
+  bad ? `<span class="state-chip found" data-state="none">${icon('error')}${escape(text)}</span>` : `<span class="state-chip" data-state="none">${escape(text)}</span>`;
+/** Before the evidence chips: they count what the tested app did, they are not the verdict. */
+const FOUND = '<span class="found-label">In the tested app:</span>';
 
 function whenOf(log: StepLog): string {
   const started = new Date(log.startedAt);
@@ -366,6 +371,8 @@ const STYLE = `  :root{${LIGHT};--accent-fill:#0060c0;--fs-caption:12px;--fs-bod
   /* A state, always as a mark and a word (the app's state chip). */
   .state-chip{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:2px 8px 2px 6px;border-radius:4px;font-size:var(--fs-caption);font-weight:700;white-space:nowrap;background:var(--c-neutral-tint);color:var(--text)}
   .state-chip[data-state="none"]{padding-left:8px;font-weight:600} .state-chip .icon{width:14px;height:14px}
+  /* Evidence that needs a look: a neutral chip with a red mark, so it can't be read as the Failed verdict. */
+  .state-chip.found{padding-left:6px} .state-chip.found .icon{color:var(--c-fail)} .found-label{align-self:center;font-size:var(--fs-caption);color:var(--muted);margin-left:8px}
   .state-chip[data-state="pass"]{background:var(--c-pass-tint);color:var(--c-pass)} .state-chip[data-state="fail"]{background:var(--c-fail-tint);color:var(--c-fail)}
   .state-chip[data-state="blocked"],.state-chip[data-state="stopped"]{background:var(--c-warn-tint);color:var(--c-warn)}
   /* Buttons: one filled (blue) action; a time is a link into the video. */
@@ -376,11 +383,11 @@ const STYLE = `  :root{${LIGHT};--accent-fill:#0060c0;--fs-caption:12px;--fs-bod
   button.t:hover{text-decoration:underline} .where button.t,.help button.t{min-width:0}
   /* What went wrong: body text in the text colour on the tint, only the error lines in the fail colour. */
   .panel{border-radius:10px;padding:16px;margin:0 0 16px;border:1px solid var(--border)}
-  .panel.bad{background:var(--c-fail-tint);border-color:var(--c-fail)} .panel.good{background:var(--c-pass-tint);border-color:var(--c-pass)} .panel.stopped{background:var(--c-warn-tint);border-color:var(--c-warn)}
+  .panel.bad{background:color-mix(in srgb,var(--c-fail-tint) 40%,var(--surface));border-left:4px solid var(--c-fail)} .panel.good{background:var(--c-pass-tint);border-color:var(--c-pass)} .panel.stopped{background:var(--c-warn-tint);border-color:var(--c-warn)}
   .panel .state-chip[data-state="fail"],.panel .state-chip[data-state="blocked"]{background:var(--surface)}
-  .problem+.problem{border-top:1px solid var(--c-fail);margin-top:16px;padding-top:16px}
+  .problem+.problem{border-top:1px solid var(--border);margin-top:16px;padding-top:16px}
   .problem-head,.case-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .where{margin:8px 0 4px} .cause{margin:4px 0;font-weight:600} .cause .icon{margin-right:6px;color:var(--c-fail)}
+  .where{margin:8px 0 4px} .cause{margin:4px 0} .cause .icon{margin-right:6px;color:var(--c-warn)} span.t.same{display:inline-block;min-width:58px;flex:none}
   .where .label,.cause .label,.lines .label{min-width:0;margin:0 4px}
   .sub{font-size:var(--fs-body);margin:12px 0 4px;font-weight:600}
   .lines{font-size:var(--fs-body)} .lines li{display:flex;gap:8px;align-items:baseline;padding:1px 0;overflow-wrap:anywhere} .lines .label{min-width:92px;margin:0;flex:none}
@@ -443,6 +450,8 @@ const SHARED_SCRIPT = `
   const fails = [...document.querySelectorAll('[data-fail]')];
   const next = document.getElementById('next-fail');
   let failAt = -1;
+  // With a single stop there is nowhere "next" to go: "Watch the failure" already leads there.
+  if (next && fails.length < 2) next.hidden = true;
   if (next) next.addEventListener('click', () => {
     failAt = (failAt + 1) % fails.length;
     const target = fails[failAt];
@@ -465,7 +474,7 @@ const SHARED_SCRIPT = `
 /** The page both reports share: head, outcome, actions, then `body`. */
 function pageHtml(p: { title: string; brand: string; api: boolean; outcome: Outcome; meta: string; chips: string; copies: string; failures: number; body: string; summary: string; style: string; script: string }): string {
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>${escape(p.title)}</title>
 <style>
 ${p.style}</style></head>
@@ -561,6 +570,7 @@ export function reportHtml(log: StepLog & { video: string }, videoSrc: string, r
 
   const chips = [
     countChips(o),
+    (consoleOf('error') || consoleOf('warn') || network) ? FOUND : '',
     consoleOf('error') || consoleOf('warn') ? evidenceChip(`Console: ${plural(consoleOf('error'), 'error')}, ${plural(consoleOf('warn'), 'warning')}`, consoleOf('error') > 0) : '',
     network ? evidenceChip(`Network: ${plural(network.requests, 'request')}${network.failed ? `, ${network.failed} failed` : ''}`, network.failed > 0) : '',
   ].join('');
@@ -751,7 +761,7 @@ export function apiReportHtml(log: StepLog, entries: Map<number, HarEntry>, atta
   const calls = log.cases.flatMap((c) => c.steps.flatMap((s) => s.exchanges ?? []));
   const failedCalls = calls.filter(callFailed);
   const o = outcomeOf(log, 'API recording');
-  const chips = `${countChips(o)}${evidenceChip(`Calls: ${plural(calls.length, 'call')}${failedCalls.length ? `, ${failedCalls.length} failed` : ''}`, failedCalls.length > 0)}`;
+  const chips = `${countChips(o)}${FOUND}${evidenceChip(`Calls: ${plural(calls.length, 'call')}${failedCalls.length ? `, ${failedCalls.length} failed` : ''}`, failedCalls.length > 0)}`;
 
   const panel = problems.length
     ? `<section class="panel bad"><h2>What went wrong</h2>${problems.map((c) => {
