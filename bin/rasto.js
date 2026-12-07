@@ -24,10 +24,11 @@ The app:
   ${NAME} stop [--force]                quit Rasto (refused while recording; --force stops, saves, then quits)
   ${NAME} show                          show the window
   ${NAME} status                        what Rasto is doing ({ running: false } when it isn't running)
-  ${NAME} doctor                        checks everything Rasto needs, and says what to fix
+  ${NAME} doctor [--start]              checks everything Rasto needs, and says what to fix (--start: start it to check)
 
 Settings (no window needed; secrets are never shown and are stored encrypted):
-  ${NAME} config                        list the settings this command can change
+  ${NAME} config                        list the settings this command can change, with their values
+  ${NAME} config keys                   every key and what it does
   ${NAME} config get <key>
   ${NAME} config set <key> <value>
   ${NAME} config set testrail.key -     (a secret: from stdin, or --from-env <VAR>; also rumo.token)
@@ -67,10 +68,106 @@ Agents and setup:
   ${NAME} integration install cli       put \`rasto\` on your PATH
   ${NAME} integration install|status|uninstall claude
 
+Help on one command: ${NAME} <command> --help (or ${NAME} help <command>); it never runs the command.
+
 Environment: RASTO_NO_AUTOSTART=1 (never start Rasto), RASTO_APP (the app or a source checkout to start),
 RASTO_USER_DATA (another user-data folder).`;
 
+/** `rasto <command> --help`: usage, options and an example; printed instead of running anything. */
+const HELP = {
+  start: `${NAME} start [--show] [--no-hud]
+  Starts Rasto hidden, detached, with remote control on for this session (the saved setting is unchanged), and waits
+  until it answers. Already running: turns remote control on and returns.
+  --show     show the window
+  --no-hud   no HUD on window / screen recordings this session (Rasto asks you to allow it in a dialog)
+  Example: ${NAME} start`,
+  stop: legacy
+    ? `${NAME} stop
+  Stops the recording and saves it (under this old name; \`rasto stop\` quits Rasto).`
+    : `${NAME} stop [--force]
+  Quits Rasto and waits until it is gone. Refused while recording or saving; --force stops, saves, then quits.
+  Not running is not an error. Example: ${NAME} stop --force`,
+  show: `${NAME} show
+  Shows the window (and ends hidden mode). Starts Rasto first if needed.`,
+  status: `${NAME} status
+  What Rasto is doing: view, case, step, results, saved file, testrail, lastSave (the Done screen), error.
+  Never starts Rasto: { "running": false } when it isn't running.`,
+  doctor: `${NAME} doctor [--start]
+  Checks the app is found, then (when running) ffmpeg, keychain, display, browser port, Piper, TestRail, Rumo, PATH.
+  Doesn't start Rasto unless --start (which checks that it starts). Exits 1 when something required is missing.`,
+  config: `${NAME} config [list | keys | get <key> | set <key> <value> | test testrail|rumo]
+  Settings without the window. Rasto stopped: settings.json is edited here; running: through the app (applies at once).
+  Secrets (testrail.key, rumo.token): only from stdin (-) or --from-env <VAR>, stored encrypted, never shown.
+  Changing testrail.url / testrail.user / rumo.url clears that secret. Lowering privacy (browser.keepSecrets true,
+  browser.blurSensitive false, recording.hud false) asks you in a Rasto dialog.
+  Examples: ${NAME} config set browser.port 9333
+            ${NAME} config set testrail.key -      (then type it)
+            ${NAME} config keys`,
+  windows: `${NAME} windows
+  The windows and screens Rasto can record (titles), for record --window.`,
+  tabs: `${NAME} tabs
+  Tabs of the browser on the debugging port (rasto config get browser.port), for record --tab. Headless works.`,
+  record: `${NAME} record (<file.feature | guide.md> | --steps "<Gherkin>" | --testrail <C101,C102 | R100>)
+             (--window <title> | --tab <title or URL> | --api) [--subject <name>] [--config <name>] [--run <R100>] [--no-hud]
+  Queues every Scenario (every Examples row) and starts recording. --api: no video, send the calls with \`${NAME} request\`.
+  --run posts results to that TestRail run once saved. --no-hud on a window / screen asks you in a Rasto dialog.
+  Examples: ${NAME} record checkout.feature --tab localhost:3000
+            ${NAME} record --api --steps $'@C201\\nScenario: Health\\n  Then it is up'`,
+  request: `${NAME} request <METHOD> <url> [--header "Name: value"]… [--data <body> | --json <json>] [--timeout <ms>] [--expect <status>[,…]]
+  During an API recording: Rasto performs it, logs it (redacted) under the current step, prints the real response.
+  Example: ${NAME} request GET http://localhost:3000/api/items/42 --expect 404`,
+  note: `${NAME} note <text>
+  A note on the step on screen (video, step log, report, TestRail). One line, no secrets. Example: ${NAME} note "Total is 27.00"`,
+  'stop-recording': `${NAME} stop-recording
+  Ends the recording and saves it (cases without a result stay "not recorded").`,
+  control: `${NAME} control <next|previous|pause|pass|fail|blocked|done|stop>
+  What the hotkeys do; ${NAME} next, ${NAME} pass … are the same.`,
+  post: `${NAME} post testrail <R100> | ${NAME} post rumo [recording]
+  testrail: posts the recording just saved to that run. rumo: sends a recording (default the one just saved) as a run.`,
+  'retry-save': `${NAME} retry-save
+  The last save failed (a full disk): tries it again.`,
+  unsaved: `${NAME} unsaved [save <id> | discard <id>]
+  Recordings that did not finish saving (a crash). Lists them; save puts one where it was going; discard deletes it.`,
+  recordings: `${NAME} recordings [--limit 20] [--filter <text | case id | fail | api>]
+  Recent recordings, newest first, as History lists them.`,
+  evidence: `${NAME} evidence [recording id or path] [--case <C101>]
+  Per case and step: time, result, notes, console, failed requests (API recordings: the calls), clips, report.
+  Default: the latest recording. Example: ${NAME} evidence --case C101`,
+  frames: `${NAME} frames (--video <file.mp4> | --recording <id or path>) (--at 12,30.5 | --every 10 [--from s] [--to s] | --case <C101> --step <n>) [--width 960]
+  JPEG frames to look at, with their times.`,
+  tutorial: `${NAME} tutorial schema | check <script.json> [--base-url <url>] [--not-strict] | render <script.json> [options] | status [job] | cancel [job]
+  Tutorials: see docs/tutorials.md. Example: ${NAME} tutorial render script.json --voice en_US-ryan-high`,
+  skill: `${NAME} skill [tutorials|testing]
+  Lists the skills, or prints one's SKILL.md.`,
+  integration: `${NAME} integration install cli | install claude | status | uninstall claude|cli
+  cli: puts \`rasto\` on your PATH. claude: MCP server and skills for Claude Code.`,
+};
+for (const action of ['next', 'previous', 'pause', 'pass', 'fail', 'blocked', 'done']) {
+  HELP[action] = `${NAME} ${action}\n  What the ${action} hotkey does during a recording (done ends a guide; pass / fail / blocked close the case).`;
+}
+
 const ACTIONS = ['next', 'previous', 'pause', 'pass', 'fail', 'blocked', 'done'];
+
+/**
+ * Answers come with the MCP tool names agents use (rasto_request, rasto_control next…): said as commands here.
+ * Only in hint, note, warning and error texts.
+ */
+const CLI_NAMES = [
+  [/rasto_record \{ api: true, steps \| feature \}/g, `${NAME} record --api (--steps "…" | <file.feature>)`],
+  [/rasto_control next/g, `${NAME} next`],
+  [/rasto_control/g, `${NAME} next | pass | fail | blocked`],
+  [/rasto_request/g, `${NAME} request <METHOD> <url>`],
+  [/rasto_tutorial_status/g, `${NAME} tutorial status`],
+  [/rasto_(note|record|recordings|evidence|frames|status|tabs|windows|unsaved)\b/g, `${NAME} $1`],
+];
+function cliWords(answer) {
+  if (Array.isArray(answer)) return answer.map(cliWords);
+  if (!answer || typeof answer !== 'object') return answer;
+  return Object.fromEntries(Object.entries(answer).map(([key, value]) => [
+    key,
+    typeof value === 'string' && ['hint', 'note', 'warning', 'error'].includes(key) ? CLI_NAMES.reduce((text, [from, to]) => text.replace(from, to), value) : cliWords(value),
+  ]));
+}
 
 /** Lowering privacy is allowed in a dialog Rasto shows (not here): say where to look while the request waits. */
 const confirmHint = (what) => process.stderr.write(`Confirm in the Rasto dialog: ${what} (Cancel or no answer in 60 s: not done)…\n`);
@@ -237,7 +334,7 @@ async function config(args) {
 // ---------- doctor ----------
 
 /** rasto doctor: is the app found, does it start and answer, and what it needs (ffmpeg, keychain, browser, Piper). */
-async function doctor() {
+async function doctor(startToo) {
   const lines = [];
   let failed = false;
   const check = (ok, text, fix) => {
@@ -253,6 +350,10 @@ async function doctor() {
 
   let started;
   const before = await launcher.running();
+  if (!before && !startToo) {
+    check(null, `Not running: \`${NAME} start\` (or any command that needs it) would start ${app.kind === 'source' ? 'this checkout' : app.where} hidden, with remote control on for that session`, `${NAME} doctor --start checks that it starts and the rest`);
+    return print(), 0;
+  }
   try {
     started = await launcher.start();
     check(true, before ? `Running: pid ${started.pid}, version ${started.version}` : `Starts: pid ${started.pid}, version ${started.version} (started hidden now; ${NAME} stop quits it)`);
@@ -361,6 +462,16 @@ function integration(args) {
 }
 
 const argv = process.argv.slice(2);
+const wantsHelp = argv.includes('--help') || argv.includes('-h') || argv[0] === 'help';
+if (wantsHelp) {
+  const command = argv[0] === 'help' ? argv[1] : argv[0];
+  if (command && !command.startsWith('-') && !HELP[command]) {
+    console.error(`No command "${command}".\n\n${USAGE}`);
+    process.exit(2);
+  }
+  console.log(command && !command.startsWith('-') ? HELP[command] : USAGE);
+  process.exit(0);
+}
 if (argv[0] === 'skill' || argv[0] === 'integration') {
   integration(argv)
     .then((code) => process.exit(typeof code === 'number' ? code : 0))
@@ -371,7 +482,7 @@ if (argv[0] === 'skill' || argv[0] === 'integration') {
   return;
 }
 if (argv[0] === 'doctor') {
-  doctor()
+  doctor(argv.includes('--start'))
     .then((code) => process.exit(code))
     .catch((error) => {
       console.error(error.message);
@@ -379,9 +490,9 @@ if (argv[0] === 'doctor') {
     });
   return;
 }
-if (!argv.length || argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') {
+if (!argv.length) {
   console.log(USAGE);
-  process.exit(argv.length ? 0 : 2);
+  process.exit(2);
 }
 let pending;
 try {
@@ -395,7 +506,7 @@ if (!pending) {
 }
 Promise.resolve(pending)
   .then((answer) => {
-    console.log(JSON.stringify(answer, null, 2));
+    console.log(JSON.stringify(cliWords(answer), null, 2));
     process.exit(answer && answer.ok === false ? 1 : 0);
   })
   .catch((error) => {

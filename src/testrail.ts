@@ -59,7 +59,7 @@ function config(): { base: string; auth: string } {
   const user = saved?.user ?? (process.env.TESTRAIL_USERNAME || process.env.TESTRAIL_EMAIL);
   const key = saved?.apiKey ?? process.env.TESTRAIL_API_KEY;
   if (!url || !user || !key) {
-    throw new Error('TestRail is not set up: add the URL, user and API key in ⚙ Settings.');
+    throw new Error('TestRail is not set up: rasto config set testrail.url … / testrail.user … / testrail.key - (or ⚙ Settings → TestRail in the window).');
   }
   const base = `${url.replace(/\/+$/, '').replace(/\/index\.php.*$/, '')}/index.php?/api/v2/`;
   return { base, auth: `Basic ${Buffer.from(`${user}:${key}`).toString('base64')}` };

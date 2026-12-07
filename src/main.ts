@@ -1514,7 +1514,7 @@ ipcMain.handle('open-rumo-run', async (_event, url: string) => {
 
 ipcMain.handle('rumo-post', async () => {
   const config = rumoConfig();
-  if (!config) return { ok: false, error: 'Rumo is not set up (⚙ Settings → Rumo)' };
+  if (!config) return { ok: false, error: 'Rumo is not set up: rasto config set rumo.url … / rumo.project … / rumo.token - (or ⚙ Settings → Rumo in the window)' };
   if (!lastSaved) return { ok: false, error: 'No recording saved yet' };
   try {
     return { ok: true, ...(await postRecording(config, lastSaved)) };

@@ -43,8 +43,11 @@ rasto status          # what Rasto is doing; { "running": false } when it isn't 
 rasto start           # start it now (hidden); --show to show the window, --no-hud for unattended video recordings
 rasto show            # show the window (and leave hidden mode)
 rasto stop            # quit; refused while recording: --force stops, saves, then quits
-rasto doctor          # app found, starts, answers; ffmpeg, keychain, display, browser port, Piper, TestRail, Rumo
+rasto doctor          # app found; when running: ffmpeg, keychain, display, browser port, Piper, TestRail, Rumo
+                      # (it doesn't start Rasto: --start to check that it starts, then the rest)
 ```
+
+`rasto <command> --help` (or `rasto help <command>`) prints that command's usage and an example, without running it.
 
 It finds the app in this order: `RASTO_APP` (the executable, `Rasto.app`, or a source checkout), the checkout the
 command belongs to when it is built (`npm run build`), then the installed app: an AppImage named `Rasto*.AppImage` in
