@@ -7,7 +7,7 @@
  * a .har next to its step log. The caller of `/request` gets the real response, not the redacted one.
  */
 import { formatTime } from './output';
-import { header, headerList, isSecretName, REDACTED, redactBody, redactUrl } from './har';
+import { header, headerList, isSecretParam, REDACTED, redactBody, redactUrl } from './har';
 
 /** Bodies kept up to this size, like the browser .har; the rest is cut with a note. */
 export const STORED_BODY_MAX = 1024 * 1024;
@@ -86,6 +86,13 @@ function httpUrl(value: unknown, name: string, userinfo = true): string {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error(`${name} must be http or https, not ${parsed.protocol.replace(/:$/, '')}`);
   if (!userinfo && (parsed.username || parsed.password)) throw new Error(`${name} has a user and password in it: send them in an Authorization header instead (it is masked in what is stored)`);
   return url;
+}
+
+/** An exchange made elsewhere may use any HTTP method (PROPFIND, TRACE…): an RFC 7230 token. */
+function anyMethod(value: unknown): string {
+  const name = String(value ?? 'GET').toUpperCase();
+  if (!/^[!#$%&'*+.^_`|~0-9A-Z-]{1,32}$/.test(name)) throw new Error('request.method must be an HTTP method (a token of up to 32 characters)');
+  return name;
 }
 
 function method(value: unknown): string {
@@ -193,7 +200,7 @@ export function checkExchange(input: Record<string, unknown>): Exchange {
     startedAt: started.toISOString(),
     timeMs: Math.round(timeMs),
     request: {
-      method: method(request.method),
+      method: anyMethod(request.method),
       url: httpUrl(request.url, 'request.url'),
       headers: headers(request.headers, 'request.headers'),
       ...(requestBody !== undefined ? { body: requestBody } : {}),
@@ -328,11 +335,13 @@ const MAX_ERROR_LENGTH = 1000;
  * Cut at MAX_ERROR_LENGTH.
  */
 export function redactErrorText(text: string, keepSecrets: boolean): string {
-  const short = text.slice(0, MAX_ERROR_LENGTH);
-  if (keepSecrets) return short;
-  return short
+  if (keepSecrets) return text.slice(0, MAX_ERROR_LENGTH);
+  // Redacted on a longer start than is kept, so a URL cut by the cap is still masked as a whole; then capped.
+  return text
+    .slice(0, MAX_ERROR_LENGTH * 4)
     .replace(/https?:\/\/[^\s'"<>)\]]+/gi, (url) => redactUrl(url))
-    .replace(/([?&;])([^=&;\s'"<>#]+)=([^&;\s'"<>#)\]]*)/g, (whole, sep: string, name: string) => (isSecretName(name) ? `${sep}${name}=${REDACTED}` : whole));
+    .replace(/([?&;])([^=&;\s'"<>#]+)=([^&;\s'"<>#)\]]*)/g, (whole, sep: string, name: string) => (isSecretParam(name) ? `${sep}${name}=${REDACTED}` : whole))
+    .slice(0, MAX_ERROR_LENGTH);
 }
 
 const typeOf = (list: Header[]) => list.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';

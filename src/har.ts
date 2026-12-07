@@ -27,10 +27,20 @@ const SECRET_HEADERS = new Set([
   'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'x-auth-token', 'x-csrf-token', 'x-xsrf-token',
 ]);
 
-/** "access_token", "X-Session-Id", "newPassword", "client_secret", … */
+/** "access_token", "X-Session-Id", "newPassword", "client_secret", "access_key", "key", "sig", … */
 export function isSecretName(name: string): boolean {
   const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');
-  return /password|passwd|secret|token|apikey|credential|cardnumber|ccnum|cvv|cvc|iban/.test(key) || /(pwd|auth|session|sessionid|sid|otp|signature|ssn)$/.test(key);
+  return /password|passwd|secret|token|apikey|accesskey|privatekey|secretkey|credential|cardnumber|ccnum|cvv|cvc|iban/.test(key)
+    || /(pwd|auth|session|sessionid|sid|otp|signature|ssn)$/.test(key)
+    || /^(key|sig)$/.test(key);
+}
+
+/**
+ * In a query string or a form body also an OAuth authorization `code`. Not in JSON or headers, where "code" is
+ * usually an error code worth keeping.
+ */
+export function isSecretParam(name: string): boolean {
+  return isSecretName(name) || name.toLowerCase() === 'code';
 }
 
 /** Absolute or relative (a redirect's Location often is). */
@@ -45,7 +55,7 @@ export function redactUrl(url: string): string {
       changed = true;
     }
     for (const name of [...new Set(parsed.searchParams.keys())]) {
-      if (!isSecretName(name)) continue;
+      if (!isSecretParam(name)) continue;
       parsed.searchParams.set(name, REDACTED);
       changed = true;
     }
@@ -75,7 +85,7 @@ export function redactBody(text: string, mimeType: string): string {
     const params = new URLSearchParams(text);
     let changed = false;
     for (const name of [...new Set(params.keys())]) {
-      if (!isSecretName(name)) continue;
+      if (!isSecretParam(name)) continue;
       params.set(name, REDACTED);
       changed = true;
     }
@@ -83,7 +93,10 @@ export function redactBody(text: string, mimeType: string): string {
   }
   if (/json/i.test(mimeType) || /^\s*[[{]/.test(text)) {
     try {
-      return JSON.stringify(redactJson(JSON.parse(text)));
+      const parsed = JSON.parse(text) as unknown;
+      const masked = JSON.stringify(redactJson(parsed));
+      // Nothing masked: keep the text byte for byte (spacing, key order, number formats).
+      return masked === JSON.stringify(parsed) ? text : masked;
     } catch {
       return redactJsonText(text);
     }
@@ -93,11 +106,67 @@ export function redactBody(text: string, mimeType: string): string {
 
 /**
  * JSON that doesn't parse (cut short, or not quite JSON): every `"name": value` whose name looks secret has its value
- * (a string, or anything up to the next , } ] or line end) replaced, so a broken body never goes out as it was.
+ * (a string, or a bare value up to the next , } ] or space) replaced, so a broken body never goes out as it was. One
+ * pass over the text, tracking strings and escapes, so a hostile body (unclosed quotes, endless escapes) stays linear.
+ * A secret-named object or array is not masked whole: its own secret-named keys are.
  */
 export function redactJsonText(text: string): string {
-  return text.replace(/("((?:[^"\\]|\\.)*)"\s*:\s*)("(?:[^"\\]|\\.)*"?|[^,{}[\]\s]+)/g, (whole, head: string, name: string) =>
-    isSecretName(name) ? `${head}"${REDACTED}"` : whole);
+  const n = text.length;
+  let out = '';
+  let flushed = 0;
+  let key: string | null = null;
+  let mask = false;
+  let i = 0;
+  while (i < n) {
+    const ch = text.charCodeAt(i);
+    if (ch === 34 /* " */) {
+      let j = i + 1;
+      while (j < n) {
+        const c = text.charCodeAt(j);
+        if (c === 92 /* \ */) j += 2;
+        else if (c === 34) break;
+        else j += 1;
+      }
+      const close = Math.min(n, j + 1);
+      if (mask) {
+        out += `${text.slice(flushed, i)}"${REDACTED}"`;
+        flushed = close;
+        mask = false;
+        key = null;
+      } else {
+        // A name is short; only its start is needed to tell (and a huge string costs nothing more).
+        key = text.slice(i + 1, Math.min(j, i + 1 + 256));
+      }
+      i = close;
+      continue;
+    }
+    if (ch === 58 /* : */) {
+      mask = key !== null && isSecretName(key);
+      key = null;
+      i += 1;
+      continue;
+    }
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      i += 1;
+      continue;
+    }
+    if (mask) {
+      mask = false;
+      if (ch === 123 /* { */ || ch === 91 /* [ */) {
+        i += 1;
+        continue;
+      }
+      let j = i;
+      while (j < n && !',}] \t\n\r'.includes(text[j])) j += 1;
+      out += `${text.slice(flushed, i)}"${REDACTED}"`;
+      flushed = j;
+      i = j;
+      continue;
+    }
+    key = null;
+    i += 1;
+  }
+  return out + text.slice(flushed);
 }
 
 export function headerList(headers: Record<string, string>, keepSecrets: boolean): { name: string; value: string }[] {
