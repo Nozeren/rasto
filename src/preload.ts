@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('recorder', {
   captureAbort: () => ipcRenderer.invoke('capture-abort'),
   captureSnapshot: (meta: unknown) => ipcRenderer.send('capture-snapshot', meta),
   saveRecording: (meta: unknown) => ipcRenderer.invoke('save-recording', meta),
+  apiBegin: () => ipcRenderer.invoke('api-begin'),
+  saveApiRecording: (meta: unknown) => ipcRenderer.invoke('save-api-recording', meta),
   unsavedList: () => ipcRenderer.invoke('unsaved-list'),
   unsavedSave: (id: string) => ipcRenderer.invoke('unsaved-save', id),
   unsavedDiscard: (id: string) => ipcRenderer.invoke('unsaved-discard', id),

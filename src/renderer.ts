@@ -4,6 +4,9 @@
  * Guided flow: ① Cases (load + queue) → ② What to record (source + live preview) → ③ Save to → recording → done.
  * The chosen screen/window is drawn onto a canvas with a banner showing the current Gherkin step, and the canvas is
  * what gets recorded. Global hotkeys (handled in main) move between steps, pause, and close cases with a result.
+ *
+ * An API recording (remote control, `api: true`) goes through the same flow and state without any capture: no preview,
+ * HUD or countdown, and the HTTP calls logged under each step (main performs or receives them) are the evidence.
  */
 
 const CAPTURE_FPS = 15;
@@ -171,6 +174,12 @@ let stoppedEarly = '';
 let retrySave: (() => Promise<void>) | null = null;
 let countdownUntil = 0;
 let countdownHandle: number | undefined;
+/** An API recording is running: no capture, the calls under each step are the evidence (see startApiRecording). */
+let apiRun = false;
+/** The last recording started was an API one: for the Done screen and the status after it ended. */
+let lastRunApi = false;
+/** Calls logged in this API recording so far: the next one's index (its place in the .har). */
+let apiCallCount = 0;
 
 // Settings dialog
 let capturingAction: HotkeyAction | null = null;
@@ -225,7 +234,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 }
 
 function isRecording(): boolean {
-  return mediaRecorder !== null && mediaRecorder.state !== 'inactive';
+  return apiRun || (mediaRecorder !== null && mediaRecorder.state !== 'inactive');
 }
 
 function elapsedMs(): number {
@@ -1297,6 +1306,61 @@ function renderRecording(): void {
 
   $<HTMLButtonElement>('step-prev').disabled = stepIndex === 0;
   $<HTMLButtonElement>('step-next').disabled = stepIndex >= activeCase.steps.length - 1;
+  $<HTMLButtonElement>('pause').hidden = apiRun;
+  $<HTMLSpanElement>('rec-api').hidden = !apiRun;
+  $<HTMLElement>('rec-calls-box').hidden = !apiRun;
+  if (apiRun) renderApiCalls();
+}
+
+function callFailed(call: { status: number; error?: string }): boolean {
+  return call.status >= 400 || call.status === 0 || !!call.error;
+}
+
+/** The calls of the step being run (this visit of it), newest last, and the recording's count. */
+function renderApiCalls(): void {
+  const step = loggedCases[loggedCases.length - 1]?.steps.at(-1);
+  const calls = step?.exchanges ?? [];
+  const list = $<HTMLOListElement>('rec-calls');
+  list.innerHTML = '';
+  for (const call of calls) {
+    const failed = callFailed(call);
+    const li = el('li', failed ? 'failed' : '');
+    const status = call.status ? String(call.status) : 'no response';
+    li.append(el('span', 'method', call.method), el('span', 'status', status), el('span', 'url', call.url), el('span', 'ms', `${call.timeMs} ms`));
+    if (call.error) li.append(el('span', 'error', call.error));
+    li.setAttribute('aria-label', `${call.method} ${call.url}: ${failed ? 'failed, ' : ''}${status}${call.error ? ` (${call.error})` : ''}, ${call.timeMs} milliseconds`);
+    list.appendChild(li);
+  }
+  list.lastElementChild?.scrollIntoView({ block: 'nearest' });
+  $<HTMLDivElement>('rec-calls-empty').hidden = calls.length > 0;
+  const all = loggedCases.flatMap((c) => c.steps.flatMap((s) => s.exchanges ?? []));
+  const failed = all.filter(callFailed).length;
+  $<HTMLSpanElement>('rec-calls-total').textContent = `${plural(all.length, 'call')} in this recording${failed ? `, ${failed} failed` : ''}`;
+}
+
+/**
+ * An exchange main performed (rasto_request) or was sent (rasto_exchange), filed under the step being run: the place
+ * main keeps it at for the .har. Refused when no API recording runs.
+ */
+function addExchange(args: Record<string, unknown>): Record<string, unknown> {
+  if (!apiRun || !activeCase || finishing) return { ok: false, error: 'No API recording is running' };
+  const current = loggedCases[loggedCases.length - 1];
+  const step = current?.steps.at(-1);
+  if (!current || !step) return { ok: false, error: 'No step yet' };
+  const timeMs = Math.max(0, Number(args.timeMs) || 0);
+  // Placed when it started (the response took timeMs), never before its step.
+  const atMs = Math.max(step.atMs, elapsedMs() - timeMs);
+  const call: ApiCall = { index: apiCallCount++, atMs, method: String(args.method), url: String(args.url), status: Number(args.status) || 0, timeMs, ...(args.error ? { error: String(args.error) } : {}) };
+  (step.exchanges ??= []).push(call);
+  renderApiCalls();
+  if (callFailed(call)) announce(`Call failed: ${call.method} ${call.status || 'no response'}`);
+  return {
+    ok: true,
+    index: call.index,
+    atMs,
+    case: current.row ? `${current.id} · ${current.row}` : current.id,
+    step: `${step.section} ${step.position}/${step.total}: ${`${step.keyword} ${step.text}`.trim()}`,
+  };
 }
 
 /** The HUD's flash: a result, or the guide card on screen ("Part 1 of 2: Check that the columns exist"). */
@@ -1410,9 +1474,48 @@ function recordingLost(reason: string): void {
   setStatus(reason, 'error');
 }
 
+/**
+ * Starts an API recording of the queue: the same cases, steps and results as a video, but no capture, no HUD and no
+ * countdown. The main window shows it (step, the step's calls, Pass / Fail / Blocked / Next), so a person can drive it.
+ */
+async function startApiRecording(): Promise<void> {
+  if (!queue.length) return;
+  stoppedEarly = '';
+  await saveOutput();
+  browserConsole = undefined;
+  browserNetwork = undefined;
+  runCases = queue.map((c) => ({ ...c, steps: c.steps.map((s) => ({ ...s })) }));
+  runIndex = 0;
+  activeCase = runCases[0];
+  stepIndex = 0;
+  loggedCases = [];
+  finishing = false;
+  flash = null;
+  noteShown = null;
+  paused = false;
+  apiCallCount = 0;
+  await window.recorder.apiBegin();
+  apiRun = true;
+  lastRunApi = true;
+  activeMs = 0;
+  segmentStart = Date.now();
+  timeline = [{ wall: segmentStart, atMs: 0 }];
+  runStartedAt = new Date().toISOString();
+  showView('recording');
+  startCaseLog();
+  renderRecording();
+  setStatus('');
+  $<HTMLSpanElement>('rec-timer').textContent = '00:00';
+  timerHandle = window.setInterval(() => {
+    $<HTMLSpanElement>('rec-timer').textContent = formatDuration(elapsedMs());
+  }, 250);
+  announce('API recording started');
+}
+
 async function startRecording(): Promise<void> {
   if (!queue.length || !selectedSource) return;
   stoppedEarly = '';
+  lastRunApi = false;
   await saveOutput();
   if (!previewing()) await startPreview();
   if (!previewing()) return;
@@ -1581,6 +1684,7 @@ function recordResult(result: CaseResult): void {
     trailer: next ? `next: ${next.label}` : `end of run · ${tally}`,
   };
 
+  if (apiRun) announce(`${activeCase.label} ${RESULT_STYLE[result].label.toLowerCase()}${next ? `, next: ${next.label}` : ''}`);
   if (next) {
     runIndex += 1;
     activeCase = next;
@@ -1589,10 +1693,11 @@ function recordResult(result: CaseResult): void {
     renderRecording();
   } else {
     finishing = true;
-    // Leave the flash in the video before stopping.
-    window.setTimeout(stopRecording, FLASH_MS);
+    // Leave the flash in the video before stopping; an API recording has no video to leave it in.
+    if (apiRun) stopRecording();
+    else window.setTimeout(stopRecording, FLASH_MS);
   }
-  pushHud();
+  if (!apiRun) pushHud();
 }
 
 /** Ends a recording that captured nothing: no video to save, back to ③ with why. */
@@ -1620,6 +1725,14 @@ async function abortRecording(message: string): Promise<void> {
 function stopRecording(): void {
   if (countdownUntil) {
     void cancelCountdown();
+    return;
+  }
+  if (apiRun) {
+    apiRun = false;
+    activeMs += Date.now() - segmentStart;
+    window.clearInterval(timerHandle);
+    announce('API recording stopped');
+    void finishApiRecording();
     return;
   }
   if (!isRecording()) return;
@@ -1699,6 +1812,50 @@ async function finishRecording(): Promise<void> {
   await postIfAsked(result);
 }
 
+/** Saves an API recording: nothing to compress, so the Done screen only waits for the files to be written. */
+async function finishApiRecording(): Promise<void> {
+  const meta: RecordingMeta = { ...currentMeta(), kind: 'api', durationMs: activeMs };
+  activeCase = null;
+  finishing = false;
+  setCompressing(true);
+  showView('done');
+  setStatus('');
+  setDoneNotice('');
+  retrySave = null;
+  $<HTMLButtonElement>('retry-save').hidden = true;
+  $<HTMLDivElement>('done-icon').textContent = '⏳';
+  $<HTMLDivElement>('done-title').textContent = 'Saving the API recording…';
+  $<HTMLElement>('done-file').textContent = '';
+  $<HTMLDivElement>('done-meta').textContent = '';
+  $<HTMLProgressElement>('progress').hidden = true;
+  renderDoneCases();
+  setDoneActions(false);
+  testrailOutcome = null;
+  renderTestRail();
+  rumoOutcome = null;
+  lastSaveOk = false;
+  void renderRumo();
+  // "The same cases again" goes through ② What to record: an API recording is started again by its caller.
+  $<HTMLButtonElement>('record-again').hidden = true;
+  await saveApiRecording(meta);
+}
+
+async function saveApiRecording(meta: RecordingMeta): Promise<void> {
+  const result = await window.recorder.saveApiRecording(meta);
+  setCompressing(false);
+  await showSaveResult(result, meta);
+  if (!result.ok) {
+    retrySave = async () => {
+      setDoneActions(false);
+      setCompressing(true);
+      await saveApiRecording(meta);
+    };
+    $<HTMLButtonElement>('retry-save').hidden = false;
+    return;
+  }
+  await postIfAsked(result);
+}
+
 async function postIfAsked(result: SaveResult): Promise<void> {
   const run = $<HTMLInputElement>('out-run').value.trim();
   if (result.ok && run && !loggedCases.some((c) => c.guide)) await postToTestRail(run);
@@ -1716,7 +1873,22 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
   setDoneActions(true);
   $<HTMLButtonElement>('retry-save').hidden = true;
   if (stoppedEarly) setDoneNotice(`Recording stopped early. ${stoppedEarly} Everything captured until then is kept.`);
-  if (result.ok) {
+  if (result.ok && result.api) {
+    lastSavedPath = result.path;
+    const failed = loggedCases.some((c) => c.result === 'fail');
+    $<HTMLDivElement>('done-icon').textContent = failed ? '⚠️' : '✅';
+    $<HTMLDivElement>('done-title').textContent = 'API recording saved';
+    $<HTMLElement>('done-file').textContent = result.path.split(/[\\/]/).pop() ?? result.path;
+    const calls = result.network ? `${plural(result.network.requests, 'call')}${result.network.failed ? `, ${result.network.failed} failed` : ''}` : 'no calls';
+    $<HTMLDivElement>('done-meta').textContent = `${calls} · ${meta ? formatDuration(meta.durationMs) : ''} · step log, .har${result.report ? ' and HTML report' : ''} · ${result.path.replace(/[\\/][^\\/]+$/, '')}`;
+    settings = (await window.recorder.getSettings()).settings;
+  } else if (!result.ok && result.api) {
+    lastSavedPath = '';
+    $<HTMLButtonElement>('show-folder').disabled = true;
+    $<HTMLDivElement>('done-icon').textContent = '⚠️';
+    $<HTMLDivElement>('done-title').textContent = 'API recording not saved yet';
+    $<HTMLDivElement>('done-meta').textContent = `${result.error}. Its calls are kept until Rasto quits: try again.`;
+  } else if (result.ok) {
     lastSavedPath = result.path;
     const failed = loggedCases.some((c) => c.result === 'fail');
     $<HTMLDivElement>('done-icon').textContent = failed ? '⚠️' : '✅';
@@ -2000,35 +2172,47 @@ function renderHistoryList(): void {
     top.append(
       el('span', '', date ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''),
       el('span', 'where', `${entry.subject} / ${entry.config}`),
-      el('span', '', `${entry.duration}${entry.videoExists ? ` · ${formatBytes(entry.bytes)}` : ' · missing'}`),
+      el('span', '', `${entry.duration}${entry.kind === 'api' ? ` · ${plural(entry.network?.requests ?? 0, 'call')}` : entry.videoExists ? ` · ${formatBytes(entry.bytes)}` : ' · missing'}`),
     );
     const cases = el('div', 'run-cases');
-    if (entry.kind === 'guide') cases.append(resultPill('guide', 'GUIDE'), resultPill(entry.overall), el('span', 'hint', entry.cases[0]?.title ?? ''));
+    if (entry.kind === 'api') {
+      cases.append(resultPill('api', 'API'));
+      entry.cases.forEach((c) => cases.appendChild(resultPill(c.result, `${c.id}${c.row ? ` · ${c.row}` : ''}`)));
+    } else if (entry.kind === 'guide') cases.append(resultPill('guide', 'GUIDE'), resultPill(entry.overall), el('span', 'hint', entry.cases[0]?.title ?? ''));
     else if (entry.kind === 'tutorial') cases.append(resultPill('tutorial', 'TUTORIAL'), el('span', 'hint', entry.cases[0]?.title ?? ''));
     else entry.cases.forEach((c) => cases.appendChild(resultPill(c.result, `${c.id}${c.row ? ` · ${c.row}` : ''}`)));
-    card.append(top, el('div', 'run-file', entry.video.split(/[\\/]/).pop() ?? entry.video), cases);
+    card.append(top, el('div', 'run-file', recordingName(entry)), cases);
     card.addEventListener('click', () => selectRun(entry));
     list.appendChild(card);
   }
 }
 
+/** The file a History entry is known by: its video, or for an API recording (no video) its step log. */
+function recordingName(entry: HistoryEntry): string {
+  const file = entry.kind === 'api' ? entry.log : entry.video;
+  return file.split(/[\\/]/).pop() ?? file;
+}
+
 function selectRun(entry: HistoryEntry): void {
   selectedRun = entry;
+  const api = entry.kind === 'api';
   renderHistoryList();
   $<HTMLDivElement>('history-empty').hidden = true;
   $<HTMLDivElement>('history-run').hidden = false;
-  $<HTMLDivElement>('hr-where').textContent = `${entry.subject} / ${entry.config}`;
-  $<HTMLDivElement>('hr-file').textContent = entry.video.split(/[\\/]/).pop() ?? entry.video;
+  $<HTMLDivElement>('hr-where').textContent = `${entry.subject} / ${entry.config}${api ? ' · API recording' : ''}`;
+  $<HTMLDivElement>('hr-file').textContent = recordingName(entry);
   const when = entry.startedAt ? new Date(entry.startedAt).toLocaleString() : '';
   $<HTMLDivElement>('hr-meta').textContent = `${when} · ${entry.duration}${entry.videoExists ? ` · ${formatBytes(entry.bytes)}` : ''} · overall ${entry.overall}`;
 
   const video = $<HTMLVideoElement>('hr-video');
   video.hidden = !entry.videoExists;
-  $<HTMLDivElement>('hr-missing').hidden = entry.videoExists;
+  // An API recording has no video to miss.
+  $<HTMLDivElement>('hr-missing').hidden = entry.videoExists || api;
   if (entry.videoExists) video.src = fileUrl(entry.video);
   else video.removeAttribute('src');
-  $<HTMLButtonElement>('hr-show').disabled = !entry.videoExists;
-  $<HTMLButtonElement>('hr-report').disabled = !entry.videoExists;
+  $<HTMLButtonElement>('hr-show').disabled = !entry.videoExists && !api;
+  $<HTMLButtonElement>('hr-report').disabled = !entry.videoExists && !api;
+  $<HTMLDivElement>('hr-steps-label').textContent = api ? 'Steps and their calls' : 'Steps (click to jump)';
   // A guide's steps come from its .md file, not from TestRail; a tutorial from its script.
   $<HTMLButtonElement>('hr-load').hidden = entry.kind === 'guide' || entry.kind === 'tutorial';
 
@@ -2038,7 +2222,8 @@ function selectRun(entry: HistoryEntry): void {
   showPlaying(entry, null);
   renderHistorySteps(entry, null);
   // The requests come from the .har: read it after the rest is shown, and only use it if this run is still selected.
-  if (entry.har) {
+  // An API recording's calls are in its step log already.
+  if (entry.har && !api) {
     void window.recorder.historyNetwork(entry.har).then((result) => {
       if (selectedRun !== entry || !result.ok) return;
       renderEvidence(entry, result.requests);
@@ -2075,7 +2260,9 @@ function renderEvidence(entry: HistoryEntry, requests: HistoryRequest[] | null):
   if (entry.network) {
     const failed = requests ? requests.filter((r) => r.failed).length : entry.network.failed;
     const total = requests ? requests.length : entry.network.requests;
-    box.append(chip(`Network: ${plural(total, 'request')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok'));
+    box.append(entry.kind === 'api'
+      ? chip(`Calls: ${plural(total, 'call')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok')
+      : chip(`Network: ${plural(total, 'request')}${failed ? `, ${failed} failed` : ''}`, failed ? 'error' : 'ok'));
     const show = el('button', 'link', 'Show .har');
     show.type = 'button';
     show.addEventListener('click', () => entry.har && void window.recorder.reveal(entry.har));
@@ -2196,12 +2383,19 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
       head.append(resultPill(c.result), el('span', '', label), el('span', 'hint', c.title));
       steps.appendChild(head);
     }
-    const row = el('button', 'hr-step');
-    row.type = 'button';
-    row.append(el('span', 'at', step.at), el('span', 'pos', step.step), el('span', '', step.text));
-    row.addEventListener('click', () => jumpTo(entry, seconds));
-    steps.appendChild(row);
-    runMarks.push({ seconds, el: row });
+    if (entry.kind === 'api') {
+      // No video to jump in: the step is a plain line, its calls listed under it.
+      const line = el('div', 'hr-step static');
+      line.append(el('span', 'at', step.at), el('span', 'pos', step.step), el('span', '', step.text));
+      steps.appendChild(line);
+    } else {
+      const row = el('button', 'hr-step');
+      row.type = 'button';
+      row.append(el('span', 'at', step.at), el('span', 'pos', step.step), el('span', '', step.text));
+      row.addEventListener('click', () => jumpTo(entry, seconds));
+      steps.appendChild(row);
+      runMarks.push({ seconds, el: row });
+    }
 
     const extras = stepExtras(entry, step, byRow.get(key) ?? []);
     if (!extras) continue;
@@ -2226,6 +2420,7 @@ function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryReq
   const failed = requests.filter((r) => r.failed);
   const actions = step.actions ?? [];
   const notes = step.notes ?? [];
+  if (entry.kind === 'api') return apiStepExtras(step);
   if (!problems.length && !failed.length && !actions.length && !notes.length && !logs && !requests.length) return null;
 
   const errors = problems.filter((e) => e.level === 'error').length;
@@ -2265,6 +2460,34 @@ function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryReq
   }
   if (logs) list.appendChild(el('li', 'muted', `${plural(logs, 'console.log')} more in the step log`));
   if (requests.length > failed.length) list.appendChild(el('li', 'muted', `${plural(requests.length - failed.length, 'request')} that worked, in the .har`));
+  details.appendChild(list);
+  return details;
+}
+
+/** An API recording's step: its calls (every one, failed ones in red; unfolded when one failed) and its notes. */
+function apiStepExtras(step: HistoryStep): HTMLDetailsElement | null {
+  const calls = step.exchanges ?? [];
+  const notes = step.notes ?? [];
+  if (!calls.length && !notes.length) return null;
+  const failed = calls.filter((c) => callFailed(c)).length;
+  const parts = [
+    calls.length && (failed ? `${failed} of ${plural(calls.length, 'call')} failed` : plural(calls.length, 'call')),
+    notes.length && plural(notes.length, 'note'),
+  ].filter(Boolean) as string[];
+  const details = el('details', `hr-extras${failed ? ' bad' : ''}`);
+  details.open = failed > 0 || calls.length <= 3;
+  details.appendChild(el('summary', '', parts.join(' · ')));
+  const list = el('ul');
+  const items = [
+    ...calls.map((c) => ({ seconds: parseAt(c.at), at: c.at, kind: callFailed(c) ? 'request' : 'call', text: `${c.method} ${c.status || 'no response'} ${c.url} · ${c.ms} ms${c.error ? ` · ${c.error}` : ''}` })),
+    ...notes.map((n) => ({ seconds: parseAt(n.at), at: n.at, kind: 'note', text: `Note · ${n.text}` })),
+  ].sort((a, b) => a.seconds - b.seconds);
+  for (const item of items) {
+    const li = el('li', item.kind);
+    li.append(el('span', 'at static', item.at), el('span', 'text', item.text));
+    list.appendChild(li);
+  }
+  list.appendChild(el('li', 'muted', 'Headers and bodies (secrets masked) are in the report and the .har.'));
   details.appendChild(list);
   return details;
 }
@@ -2347,6 +2570,7 @@ function remoteStatus(): Record<string, unknown> {
     ok: true,
     view,
     kind: guide ? 'guide' : 'cases',
+    api: apiRun || (lastRunApi && !activeCase),
     recording: isRecording(),
     countdown: countdownUntil > 0,
     paused,
@@ -2357,6 +2581,7 @@ function remoteStatus(): Record<string, unknown> {
     saved,
     chapters: saved && guide ? saved.replace(/\.mp4$/, '.md') : null,
     card: currentCard()?.title ?? null,
+    ...(apiRun ? { calls: { step: loggedCases[loggedCases.length - 1]?.steps.at(-1)?.exchanges?.length ?? 0, total: apiCallCount } } : {}),
     testrail: testrailOutcome,
   };
 }
@@ -2370,6 +2595,7 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
   if (compressing) return { ok: false, error: 'The previous video is still being saved; check the status again in a moment' };
   const feature = args.feature as GherkinFeature;
   if (!feature.scenarios.length) return { ok: false, error: 'The feature has no Scenario' };
+  if (args.api === true) return remoteApiRecord(feature, args);
 
   let source: CaptureSource | undefined;
   if (typeof args.tab === 'string') {
@@ -2393,27 +2619,47 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
   await startPreview();
   if (!previewing()) return { ok: false, error: `Could not capture "${source.name}"` };
 
+  await queueForRemote(feature, args);
+  await startRecording();
+  if (!activeCase) return { ok: false, error: `Could not start recording "${source.name}"` };
+  return { ok: true, cases: queue.map((c) => c.label), ...(source.kind === 'tab' ? { tab: source.name } : { window: source.name }) };
+}
+
+/** Queues every scenario (every Examples row) of `feature` and fills the ③ fields as asked, for a remote recording. */
+async function queueForRemote(feature: GherkinFeature, args: Record<string, unknown>): Promise<void> {
   useFeature(feature, String(args.source));
   const withBackground = settings?.preferences.includeBackground ?? true;
   queue = feature.scenarios.flatMap((scenario, i) =>
     (scenario.examples?.rows.length ? scenario.examples.rows : [null]).map((_, row) => buildCase(feature, i, row, withBackground)),
   );
   renderQueue();
-
-  // startRecording saves what the ③ fields hold, so fill them: the current output, with the subject/config asked for.
+  // Starting saves what the ③ fields hold, so fill them: the current output, with the subject/config asked for.
   applyOutputPreview(await window.recorder.previewOutput());
   if (typeof args.subject === 'string') $<HTMLInputElement>('out-subject').value = args.subject;
   if (typeof args.config === 'string') $<HTMLInputElement>('out-config').value = args.config;
   // Posting to TestRail only when the caller asks: a remote run never inherits a run typed in the UI.
   $<HTMLInputElement>('out-run').value = typeof args.run === 'string' ? args.run : '';
-  await startRecording();
-  if (!activeCase) return { ok: false, error: `Could not start recording "${source.name}"` };
-  return { ok: true, cases: queue.map((c) => c.label), ...(source.kind === 'tab' ? { tab: source.name } : { window: source.name }) };
+}
+
+/** rasto_record { api: true }: no window or tab, it starts at once. */
+async function remoteApiRecord(feature: GherkinFeature, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  stopPreview();
+  await queueForRemote(feature, args);
+  await startApiRecording();
+  if (!apiRun) return { ok: false, error: 'Could not start the API recording' };
+  return {
+    ok: true,
+    api: true,
+    cases: queue.map((c) => c.label),
+    step: activeCase ? `${activeCase.steps[0]?.keyword ?? ''} ${activeCase.steps[0]?.text ?? ''}`.trim() : null,
+    hint: 'Send each request with rasto_request (logged under the current step), add notes with rasto_note, move on with rasto_control next, close each case with pass / fail / blocked.',
+  };
 }
 
 /** Why an action would be ignored right now (the hotkeys ignore it silently; a remote caller gets told). */
 function ignoredBecause(action: string): string | null {
   if (countdownUntil) return 'the countdown is still running';
+  if (apiRun && action === 'pause') return 'an API recording has no video to pause';
   if (finishing) return 'the last case is closed and the video is being finished';
   if (paused && ['next', 'previous', 'pass', 'fail', 'blocked', 'done'].includes(action)) return 'the recording is paused';
   if (activeCase?.guide && (action === 'fail' || action === 'blocked')) return 'a guide ends with Done (done or pass), not Fail or Blocked';
@@ -2427,6 +2673,7 @@ async function answerRemote(request: RemoteRequest): Promise<unknown> {
   if (request.command === 'status') return remoteStatus();
   if (request.command === 'record') return remoteRecord(request.args);
   if (request.command === 'note') return addNote(String(request.args.text ?? ''));
+  if (request.command === 'exchange') return addExchange(request.args);
 
   const action = String(request.args.action);
   if (!REMOTE_ACTIONS.includes(action)) return { ok: false, error: `Unknown action "${action}"; use ${REMOTE_ACTIONS.join(', ')}` };
@@ -2671,7 +2918,7 @@ $<HTMLInputElement>('history-filter').addEventListener('input', renderHistoryLis
 $<HTMLSelectElement>('history-result').addEventListener('change', renderHistoryList);
 $<HTMLSelectElement>('history-kind').addEventListener('change', renderHistoryList);
 $<HTMLButtonElement>('history-refresh').addEventListener('click', () => void openHistory());
-$<HTMLButtonElement>('hr-show').addEventListener('click', () => selectedRun && void window.recorder.reveal(selectedRun.video));
+$<HTMLButtonElement>('hr-show').addEventListener('click', () => selectedRun && void window.recorder.reveal(selectedRun.video || selectedRun.log));
 $<HTMLButtonElement>('hr-report').addEventListener('click', async () => {
   if (!selectedRun) return;
   const result = await window.recorder.historyReport(selectedRun.log);
@@ -2679,7 +2926,7 @@ $<HTMLButtonElement>('hr-report').addEventListener('click', async () => {
 });
 $<HTMLButtonElement>('hr-copy').addEventListener('click', async () => {
   if (!selectedRun) return;
-  await window.recorder.copyText(selectedRun.video);
+  await window.recorder.copyText(selectedRun.video || selectedRun.log);
   setStatus('Path copied.', 'ok');
 });
 $<HTMLButtonElement>('hr-load').addEventListener('click', () => selectedRun && void loadRunCases(selectedRun));

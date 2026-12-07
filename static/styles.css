@@ -232,6 +232,24 @@ main { min-height: 0; position: relative; }
 .rec-progress { color: var(--muted); margin-left: auto; }
 .rec-step { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; font-size: 22px; font-weight: 500; box-shadow: var(--shadow); }
 .rec-steps { flex: 1; overflow: auto; min-height: 0; }
+/* An API recording: the steps and the current step's calls side by side. */
+.rec-body { flex: 1; display: flex; gap: 16px; min-height: 0; }
+.rec-body > * { flex: 1; min-width: 0; }
+.rec-api { min-width: 0; }
+.rec-calls-box { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.rec-calls-head { display: flex; align-items: baseline; gap: 10px; }
+.rec-calls-head .label { margin: 0; }
+.rec-calls-head .hint { margin: 0 0 0 auto; }
+.rec-calls { list-style: none; margin: 8px 0 0; padding: 0; overflow: auto; min-height: 0; display: grid; gap: 4px; align-content: start; }
+.rec-calls li { display: grid; grid-template-columns: 64px 92px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 13px; padding: 5px 8px; border-radius: 6px; background: var(--surface-2); }
+.rec-calls li.failed { background: rgba(229, 72, 77, 0.12); }
+.rec-calls .method { font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rec-calls .status { font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--pass); }
+.rec-calls li.failed .status, .rec-calls li.failed .error { color: var(--fail); }
+.rec-calls .url { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.rec-calls .ms { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.rec-calls .error { grid-column: 2 / -1; font-size: 12px; overflow-wrap: anywhere; }
+.rec-calls-empty { margin: 8px 0 0; }
 .rec-steps .step-line { padding: 6px 10px; border-radius: 8px; cursor: pointer; }
 .rec-steps .step-line.current { background: var(--accent-soft); }
 .rec-steps .step-line.done { color: var(--muted); }
@@ -429,6 +447,12 @@ main { grid-row: 3; }
 .tutorial-check li[data-status="error"] { color: var(--fail); }
 .tutorial-check li[data-status="skipped"] { color: var(--muted); }
 .tutorial-check .warn { color: var(--blocked); }
+.pill[data-result="api"] { background: rgba(124, 58, 237, 0.15); color: #6d28d9; }
+@media (prefers-color-scheme: dark) { .pill[data-result="api"] { color: #c4b5fd; } }
+.hr-step.static { cursor: default; }
+.hr-step.static:hover { background: none; }
+.hr-extras li.call .text { overflow-wrap: anywhere; }
+.hr-extras .at.static { color: var(--muted); }
 .pill[data-result="tutorial"] { background: rgba(59, 130, 246, 0.15); color: var(--accent); }
 .hr-chapters { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
 .hr-chapter { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; text-align: left; padding: 5px 8px; font-size: 13px; border: none; background: none; border-radius: 6px; }

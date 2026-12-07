@@ -5,9 +5,12 @@
  *
  * A guide is named after its title, without a result, and also gets a .md with its steps as chapters:
  *   <seq>_<title>.mp4 (+ .json, .md), e.g. 01_export-a-report-as-csv.mp4
+ *
+ * An API recording (api.ts) has no video: the same name with .json (kind "api"), .har and .html.
  */
 import { promises as fs } from 'fs';
 import path from 'path';
+import type { ExchangeSummary } from './api';
 import type { SavedClip } from './clips';
 import type { TimelineMark } from './har';
 import { OutputSettings } from './settings';
@@ -30,6 +33,8 @@ export interface LoggedStep {
   actions?: LoggedAction[];
   /** Notes the tester (hotkey, HUD) or a script / agent (remote control) added while this step was on screen. */
   notes?: { text: string; atMs: number }[];
+  /** An API recording: the HTTP exchanges logged while this step was current (the full ones in the .har, by index). */
+  exchanges?: ExchangeSummary[];
 }
 
 export interface LoggedAction {
@@ -62,6 +67,8 @@ export interface LoggedCase {
 }
 
 export interface RecordingMeta {
+  /** 'api': an API recording, no video; its exchanges are under the steps. */
+  kind?: 'api';
   startedAt: string;
   durationMs: number;
   cases: LoggedCase[];
@@ -155,9 +162,24 @@ export interface NetworkSummary {
   failed: number;
 }
 
+/** An exchange as the step log keeps it under its step: what, when, how it went (bodies and headers are in the .har). */
+export interface LoggedExchange {
+  index: number;
+  at: string;
+  method: string;
+  url: string;
+  status: number;
+  ms: number;
+  failed?: true;
+  error?: string;
+}
+
+/**
+ * Writes the step log. `video` is the recording's .mp4; an API recording (meta.kind 'api') has none and passes null.
+ */
 export async function writeStepLog(
   file: string,
-  video: string,
+  video: string | null,
   output: OutputSettings,
   meta: RecordingMeta,
   extras: { network?: NetworkSummary; clips?: SavedClip[] } = {},
@@ -165,8 +187,8 @@ export async function writeStepLog(
   const { network, clips } = extras;
   const guide = isGuideRun(meta.cases);
   const log = {
-    ...(guide ? { kind: 'guide' } : {}),
-    video: path.basename(video),
+    ...(guide ? { kind: 'guide' } : meta.kind === 'api' ? { kind: 'api' } : {}),
+    ...(video ? { video: path.basename(video) } : {}),
     subject: output.subject,
     config: output.config,
     startedAt: meta.startedAt,
@@ -191,10 +213,16 @@ export async function writeStepLog(
           ? { actions: s.actions.map((a) => ({ at: formatTime(a.atMs), kind: a.kind, text: a.text, ...(a.value !== undefined ? { value: a.value } : {}) })) }
           : {}),
         ...(s.notes?.length ? { notes: s.notes.map((n) => ({ at: formatTime(n.atMs), text: n.text })) } : {}),
+        ...(s.exchanges ? { exchanges: s.exchanges.map(loggedExchange) } : {}),
       })),
     })),
   };
   await fs.writeFile(file, JSON.stringify(log, null, 2));
+}
+
+export function loggedExchange(e: ExchangeSummary): LoggedExchange {
+  const failed = e.status >= 400 || e.status === 0 || !!e.error;
+  return { index: e.index, at: formatTime(e.atMs), method: e.method, url: e.url, status: e.status, ms: e.timeMs, ...(failed ? { failed: true as const } : {}), ...(e.error ? { error: e.error } : {}) };
 }
 
 /**
@@ -226,9 +254,10 @@ export async function writeChapters(file: string, meta: RecordingMeta): Promise<
 }
 
 export interface HistoryEntry {
-  /** 'guide' for a guide's recording, 'tutorial' for a rendered tutorial video; test runs leave it out. */
-  kind?: 'guide' | 'tutorial';
+  /** 'guide' for a guide's recording, 'tutorial' for a rendered tutorial video, 'api' for an API recording (no video); test runs leave it out. */
+  kind?: 'guide' | 'tutorial' | 'api';
   log: string;
+  /** '' for an API recording. */
   video: string;
   videoExists: boolean;
   bytes: number;
@@ -259,6 +288,8 @@ export interface HistoryStep {
   console?: { at: string; level: string; text: string; source?: string; paused?: boolean }[];
   actions?: { at: string; kind: string; text: string; value?: string }[];
   notes?: { at: string; text: string }[];
+  /** An API recording's exchanges during this step. */
+  exchanges?: LoggedExchange[];
 }
 
 export interface HistoryRequest {
@@ -299,14 +330,15 @@ export async function readHistoryEntry(log: string, subjectDir?: string, configD
   const folder = path.dirname(log);
   try {
     const data = JSON.parse(await fs.readFile(log, 'utf-8'));
-    if (typeof data.video !== 'string' || !Array.isArray(data.cases)) return null;
-    const video = path.join(folder, data.video);
-    const stat = await fs.stat(video).catch(() => null);
+    const api = data.kind === 'api';
+    if ((typeof data.video !== 'string' && !api) || !Array.isArray(data.cases)) return null;
+    const video = api ? '' : path.join(folder, data.video);
+    const stat = api ? null : await fs.stat(video).catch(() => null);
     const har = typeof data.network === 'object' && data.network?.har ? path.join(folder, data.network.har) : undefined;
     const harExists = har ? !!(await fs.stat(har).catch(() => null)) : false;
     const tutorial = data.kind === 'tutorial';
     return {
-      kind: data.kind === 'guide' || tutorial ? data.kind : undefined,
+      kind: data.kind === 'guide' || tutorial || api ? data.kind : undefined,
       log,
       video,
       videoExists: !!stat,
@@ -332,8 +364,8 @@ export async function readHistoryEntry(log: string, subjectDir?: string, configD
 
 /**
  * Lists recorded runs, newest first, by reading the step logs under <root>/<subject>/<config>/, plus `extra` logs kept
- * elsewhere (tutorials rendered to a chosen file). Only files that look like Rasto logs (a "video" name and a "cases"
- * list) are kept; anything else in those folders is ignored.
+ * elsewhere (tutorials rendered to a chosen file). Only files that look like Rasto logs (a "video" name, or kind "api",
+ * and a "cases" list) are kept; anything else in those folders is ignored.
  */
 export async function listHistory(root: string, extra: string[] = []): Promise<HistoryEntry[]> {
   const entries: HistoryEntry[] = [];

@@ -85,7 +85,7 @@ export function redactBody(text: string, mimeType: string): string {
   return text;
 }
 
-function headerList(headers: Record<string, string>, keepSecrets: boolean): { name: string; value: string }[] {
+export function headerList(headers: Record<string, string>, keepSecrets: boolean): { name: string; value: string }[] {
   // The browser joins repeated headers (Set-Cookie) with newlines.
   return Object.entries(headers).flatMap(([name, value]) =>
     String(value).split('\n').map((line) => {
@@ -97,7 +97,7 @@ function headerList(headers: Record<string, string>, keepSecrets: boolean): { na
   );
 }
 
-function header(headers: Record<string, string>, name: string): string | undefined {
+export function header(headers: Record<string, string>, name: string): string | undefined {
   return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
 }
 

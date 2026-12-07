@@ -1,7 +1,8 @@
 /**
  * An agent's eyes on what Rasto recorded (remote API → rasto_recordings, rasto_evidence, rasto_frames). Nothing new is
  * computed here: recordings are History's list (output.ts), per-step console and failed requests are what the HTML
- * report shows (htmlreport.ts, from the step log and the .har), and the report itself is written the same way.
+ * report shows (htmlreport.ts, from the step log and the .har), and the report itself is written the same way. An API
+ * recording (kind "api") has no video: its evidence is the calls under each step, and frames are refused.
  */
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
@@ -29,8 +30,9 @@ export async function listRecordings(root: string, extra: string[], options: { l
   return entries.slice(0, Math.max(1, Math.min(200, options.limit ?? 20))).map((entry) => ({
     id: recordingId(root, entry.log),
     kind: entry.kind ?? 'test',
-    video: entry.video,
-    videoExists: entry.videoExists,
+    ...(entry.kind === 'api'
+      ? { har: entry.har, calls: entry.network?.requests ?? 0, failedCalls: entry.network?.failed ?? 0 }
+      : { video: entry.video, videoExists: entry.videoExists }),
     log: entry.log,
     startedAt: entry.startedAt,
     duration: entry.duration,
@@ -68,9 +70,10 @@ async function allowedLog(root: string, extra: string[], log: string): Promise<b
   return false;
 }
 
-/** An allowed log whose video sits next to it (symlinks followed). */
+/** An allowed log whose video sits next to it (symlinks followed); an API recording has no video. */
 async function allowedEntry(root: string, extra: string[], entry: HistoryEntry | null): Promise<boolean> {
   if (!entry || !(await allowedLog(root, extra, entry.log))) return false;
+  if (entry.kind === 'api') return true;
   const [video, log] = await Promise.all([real(entry.video), real(entry.log)]);
   return !!video && !!log && path.dirname(video) === path.dirname(log);
 }
@@ -87,14 +90,14 @@ export async function findRecording(root: string, extra: string[], recording?: s
   }
   const candidates = path.isAbsolute(recording)
     ? [recording.replace(/\.(mp4|html|har)$/i, '.json')]
-    : [path.join(root, `${recording}.json`), path.join(root, recording.replace(/\.(mp4|json)$/i, '') + '.json')];
+    : [path.join(root, `${recording}.json`), path.join(root, recording.replace(/\.(mp4|json|har|html)$/i, '') + '.json')];
   for (const candidate of candidates) {
     const log = candidate.endsWith('.json') ? candidate : `${candidate}.json`;
     if (!(await allowedLog(root, extra, log))) continue;
     const entry = await readHistoryEntry(log);
     if (entry && (await allowedEntry(root, extra, entry))) return entry;
   }
-  throw new Error(`No recording "${recording}": use an id from rasto_recordings, or the path of its .mp4 or .json`);
+  throw new Error(`No recording "${recording}": use an id from rasto_recordings, or the path of its .mp4, .json or .har`);
 }
 
 const cases = (entry: HistoryEntry, wanted?: string) => {
@@ -118,6 +121,7 @@ export async function evidence(root: string, extra: string[], recording?: string
     if (!fresh) report = await writeReport(entry.log).catch(() => undefined);
   }
   const selected = cases(entry, caseId);
+  if (entry.kind === 'api') return apiEvidence(root, entry, selected, report);
   return {
     id: recordingId(root, entry.log),
     kind: entry.kind ?? 'test',
@@ -150,6 +154,42 @@ export async function evidence(root: string, extra: string[], recording?: string
           ...(warnings.length ? { consoleWarnings: warnings } : {}),
           requests: stepRequests.length,
           ...(failed.length ? { failedRequests: failed.map((r) => ({ at: r.at, method: r.method, url: r.url, status: r.status, ...(r.error ? { error: r.error } : {}) })) } : {}),
+        };
+      }),
+    })),
+  };
+}
+
+/** An API recording's evidence: per step its notes and calls, failed ones (status >= 400, or no response) flagged. */
+function apiEvidence(root: string, entry: HistoryEntry, selected: HistoryEntry['cases'], report: string | undefined): Record<string, unknown> {
+  const all = entry.cases.flatMap((c) => c.steps.flatMap((s) => s.exchanges ?? []));
+  return {
+    id: recordingId(root, entry.log),
+    kind: 'api',
+    log: entry.log,
+    ...(report ? { report } : {}),
+    ...(entry.har ? { har: entry.har } : {}),
+    duration: entry.duration,
+    overall: entry.overall,
+    calls: all.length,
+    failedCalls: all.filter((e) => e.failed).length,
+    note: 'Times are seconds since the start of the recording. Each call\'s headers and bodies (secrets masked) are in the .har, by index, and in the report.',
+    cases: selected.map((c) => ({
+      id: c.id,
+      row: c.row,
+      title: c.title,
+      result: c.result,
+      steps: c.steps.map((step, index) => {
+        const calls = step.exchanges ?? [];
+        const failed = calls.filter((e) => e.failed).length;
+        return {
+          n: index + 1,
+          step: step.step,
+          text: step.text,
+          at: seconds(step.at),
+          ...(step.notes?.length ? { notes: step.notes } : {}),
+          calls: calls.map((e) => ({ index: e.index, at: seconds(e.at), method: e.method, url: e.url, status: e.status, ms: e.ms, ...(e.failed ? { failed: true } : {}), ...(e.error ? { error: e.error } : {}) })),
+          ...(failed ? { failedCalls: failed } : {}),
         };
       }),
     })),
@@ -195,6 +235,9 @@ export async function frames(cache: string, root: string, extra: string[], reque
   let entry: HistoryEntry | null = null;
   if (!video) {
     entry = await findRecording(root, extra, request.recording);
+    if (entry?.kind === 'api') {
+      throw new Error('This is an API recording: it has no video, so there are no frames. Use rasto_evidence for its calls per step (failed ones flagged), or open its .html report.');
+    }
     if (entry) video = entry.video;
   } else {
     // A video path must be a recording's or a rendered tutorial's: the one next to its step log.

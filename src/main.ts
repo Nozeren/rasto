@@ -1,11 +1,12 @@
 /**
  * Electron main process: owns the window, the global hotkeys and the settings, lists capturable screens/windows, loads
- * cases (TestRail, .feature, pasted text), saves + compresses recordings with their step log, and serves the optional
- * remote control (see remote.ts).
+ * cases (TestRail, .feature, pasted text), saves + compresses recordings with their step log, keeps an API recording's
+ * HTTP exchanges until it is saved (api.ts), and serves the optional remote control (see remote.ts).
  */
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, screen, shell, systemPreferences } from 'electron';
 import { promises as fs, rmSync } from 'fs';
 import path from 'path';
+import { buildApiHar, checkExchange, checkRequest, Exchange, ExchangePlace, perform, redactExchange } from './api';
 import { compress } from './compress';
 import { RawRequest, startBrowserCapture, stopBrowserCapture } from './capture';
 import { listTabs } from './devtools';
@@ -35,9 +36,15 @@ const startHidden = process.argv.includes('--hidden') || process.env.RASTO_HIDDE
 /** Nobody is there to answer a question: an agent's run, or the development snapshot below. */
 const unattended = startHidden || !!process.env.RASTO_SNAPSHOT;
 
-/** A recording is under way: the HUD is up (also during the countdown) or a capture is being written. */
+/**
+ * An API recording under way (api.ts): its exchanges, redacted, with where each was logged. Set when the window starts
+ * one, cleared once it is saved; while null, /request and /exchange are refused.
+ */
+let apiRun: { exchanges: { exchange: Exchange; place: ExchangePlace }[] } | null = null;
+
+/** A recording is under way: the HUD is up (also during the countdown), a capture is being written, or an API recording runs. */
 function recordingInProgress(): boolean {
-  return hudWindow !== null || isCapturing();
+  return hudWindow !== null || isCapturing() || apiRun !== null;
 }
 
 let askingToStop = false;
@@ -325,6 +332,46 @@ async function saveRecording(webm: string, meta: RecordingMeta, output: OutputSe
     return { ok: false, error: (error as Error).message, raw: webm };
   }
 }
+
+/**
+ * Saves an API recording: the .har of its exchanges, the step log (kind "api", the exchanges under their steps) and the
+ * HTML report. No video, so nothing to compress. On failure the exchanges stay, so saving can be tried again.
+ */
+async function saveApiRecording(meta: RecordingMeta): Promise<unknown> {
+  lastSaved = null;
+  const stored = apiRun?.exchanges ?? [];
+  const output = settings.output;
+  try {
+    const folder = outputFolder(output);
+    await fs.mkdir(folder, { recursive: true });
+    const base = baseName(await nextSeq(folder), meta.cases);
+    const built = buildApiHar(stored, app.getVersion());
+    const har = path.join(folder, `${base}.har`);
+    await fs.writeFile(har, JSON.stringify(built.har, null, 1));
+    const network: NetworkSummary = { har: path.basename(har), ...built.summary };
+    const log = path.join(folder, `${base}.json`);
+    await writeStepLog(log, null, output, { ...meta, kind: 'api' }, { network });
+    const report = await writeReport(log).catch((error: Error) => {
+      console.error(`[save] report: ${error.message}`);
+      return undefined;
+    });
+    apiRun = null;
+    settings.recent = {
+      subjects: remember(settings.recent.subjects, output.subject),
+      configs: remember(settings.recent.configs, output.config),
+    };
+    await saveSettings(settings);
+    lastSaved = { kind: 'api', video: '', log, har, report, clips: [], meta, subject: output.subject, config: output.config, network };
+    return { ok: true, api: true, path: log, bytes: 0, preset: '', log, network, report };
+  } catch (error) {
+    return { ok: false, api: true, error: (error as Error).message, raw: '' };
+  }
+}
+
+ipcMain.handle('api-begin', async () => {
+  apiRun = { exchanges: [] };
+});
+ipcMain.handle('save-api-recording', async (_event, meta: RecordingMeta) => saveApiRecording(meta));
 
 // Recording in progress: the capture goes to disk as it comes (unsaved.ts).
 ipcMain.handle('capture-begin', async () => beginCapture(settings.output, (error) => {
@@ -772,14 +819,78 @@ ipcMain.handle('tutorial-open', async () => {
 ipcMain.handle('tutorial-check', async (_event, script: string, baseUrl?: string) => tutorialCheck({ script, baseUrl }));
 ipcMain.handle('tutorial-render', async (_event, script: string, baseUrl?: string) => tutorialRender({ script, baseUrl }));
 
+const MAX_STEPS_TEXT = 256 * 1024;
+
+/**
+ * POST /record: a feature file (absolute path) or `steps` (Gherkin text, or bare Given/When/Then lines), recorded from a
+ * window or a browser tab, or with `api: true` as an API recording (no video: the calls sent through /request or
+ * /exchange are the evidence).
+ */
 async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
+  const given = (value: unknown) => value !== undefined && value !== null && value !== '';
+  if (given(body.api) && typeof body.api !== 'boolean') return { ok: false, error: 'api must be true or false' };
+  const api = body.api === true;
+  if (given(body.steps) && typeof body.steps !== 'string') return { ok: false, error: 'steps must be text: a Feature / Scenario, or Given / When / Then lines' };
+  const steps = typeof body.steps === 'string' && body.steps.trim() ? body.steps : '';
+  if (given(body.feature) === !!steps) return { ok: false, error: 'give feature (the absolute path of a .feature file or a .md guide) or steps (Gherkin text), not both' };
+  if (steps.length > MAX_STEPS_TEXT) return { ok: false, error: 'steps is longer than 256 KB' };
   const featurePath = String(body.feature ?? '');
-  if (!path.isAbsolute(featurePath)) return { ok: false, error: 'feature must be an absolute path to a .feature file or a .md guide' };
-  if (!body.window && !body.tab) return { ok: false, error: 'window (part of a window or screen title) or tab (part of a browser tab title or URL) is required' };
+  if (!steps && !path.isAbsolute(featurePath)) return { ok: false, error: 'feature must be an absolute path to a .feature file or a .md guide' };
+  if (api && (body.window || body.tab)) return { ok: false, error: 'an API recording has no window or tab: give api: true, or window / tab for a video' };
+  if (!api && !body.window && !body.tab) return { ok: false, error: 'window (part of a window or screen title) or tab (part of a browser tab title or URL) is required, or api: true for an API recording' };
   try {
-    const feature = parseSteps(await fs.readFile(featurePath, 'utf-8'));
-    const target = body.tab ? { tab: String(body.tab) } : { window: String(body.window) };
-    return await askRenderer('record', { feature, source: path.basename(featurePath), ...target, subject: body.subject, config: body.config, run: body.run });
+    const feature = parseSteps(steps || (await fs.readFile(featurePath, 'utf-8')));
+    if (api && feature.kind === 'guide') return { ok: false, error: 'a guide is a how-to video, not an API test: give Gherkin steps for an API recording' };
+    const target = api ? { api: true } : body.tab ? { tab: String(body.tab) } : { window: String(body.window) };
+    return await askRenderer('record', { feature, source: steps ? 'Steps' : path.basename(featurePath), ...target, subject: body.subject, config: body.config, run: body.run });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+const NO_API_RECORDING = 'No API recording is running: start one with rasto_record { api: true, steps | feature } (POST /record).';
+
+/**
+ * Files an exchange (already redacted for storage) under the step the window has current, and keeps it for the .har.
+ * Answers where it went, or why it wasn't logged (the recording ended meanwhile).
+ */
+async function logExchange(exchange: Exchange): Promise<{ ok: true; logged: ExchangePlace } | { ok: false; error: string }> {
+  const stored = redactExchange(exchange, settings.preferences.keepSecrets);
+  const run = apiRun;
+  if (!run) return { ok: false, error: 'The API recording ended before this call finished: it was not logged' };
+  const answer = (await askRenderer('exchange', {
+    method: stored.request.method,
+    url: stored.request.url,
+    status: stored.response?.status ?? 0,
+    timeMs: stored.timeMs,
+    startedAt: stored.startedAt,
+    ...(stored.error ? { error: stored.error } : {}),
+  })) as { ok: boolean; error?: string } & ExchangePlace;
+  if (!answer.ok) return { ok: false, error: answer.error ?? 'Not logged' };
+  const place: ExchangePlace = { index: answer.index, atMs: answer.atMs, case: answer.case, step: answer.step };
+  run.exchanges.push({ exchange: stored, place });
+  return { ok: true, logged: place };
+}
+
+/** POST /request: performs the request, logs it (redacted) under the current step, answers the real response. */
+async function remoteRequest(body: Record<string, unknown>): Promise<unknown> {
+  if (!apiRun) return { ok: false, error: NO_API_RECORDING };
+  try {
+    const { exchange, answer } = await perform(checkRequest(body));
+    const logged = await logExchange(exchange);
+    const where = logged.ok ? { logged: logged.logged } : { logged: null, warning: logged.error };
+    if (answer.error) return { ok: false, error: `No response: ${answer.error}`, ...answer, ...where };
+    return { ok: true, ...answer, failed: answer.status >= 400, ...where };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** POST /exchange: logs an exchange made elsewhere (the pytest plugin) under the current step. */
+async function remoteExchange(body: Record<string, unknown>): Promise<unknown> {
+  if (!apiRun) return { ok: false, error: NO_API_RECORDING };
+  try {
+    return await logExchange(checkExchange(body));
   } catch (error) {
     return failure(error);
   }
@@ -799,6 +910,8 @@ function applyRemoteControl(): Promise<void> {
         windows: remoteWindows,
         tabs: remoteTabs,
         record: remoteRecord,
+        request: remoteRequest,
+        exchange: remoteExchange,
         control: (action) => askRenderer('control', { action }),
         note: (text) => askRenderer('note', { text }),
         status: () => askRenderer('status'),

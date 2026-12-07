@@ -10,9 +10,33 @@ interface CaptureSource {
   url?: string;
 }
 
+/** `api`: an API recording's save (no video; `path` is its step log). */
 type SaveResult =
-  | { ok: true; path: string; bytes: number; preset: string; log: string; network?: { har: string; requests: number; failed: number }; clips?: SavedClip[]; report?: string }
-  | { ok: false; error: string; raw: string; id?: string };
+  | { ok: true; api?: boolean; path: string; bytes: number; preset: string; log: string; network?: { har: string; requests: number; failed: number }; clips?: SavedClip[]; report?: string }
+  | { ok: false; api?: boolean; error: string; raw: string; id?: string };
+
+/** An HTTP exchange of an API recording, as the step it was made in keeps it (api.ts ExchangeSummary). */
+interface ApiCall {
+  index: number;
+  atMs: number;
+  method: string;
+  url: string;
+  status: number;
+  timeMs: number;
+  error?: string;
+}
+
+/** The same in a saved step log (output.ts LoggedExchange). */
+interface LoggedApiCall {
+  index: number;
+  at: string;
+  method: string;
+  url: string;
+  status: number;
+  ms: number;
+  failed?: true;
+  error?: string;
+}
 
 /** A clip saved next to the recording (clips.ts). */
 interface SavedClip {
@@ -92,6 +116,7 @@ interface LoggedStep {
   console?: LoggedConsoleEntry[];
   actions?: LoggedAction[];
   notes?: { text: string; atMs: number }[];
+  exchanges?: ApiCall[];
 }
 
 /** A browser console entry (console.ts), as main sends it and as the step log keeps it. */
@@ -134,6 +159,7 @@ interface LoggedCase {
 }
 
 interface RecordingMeta {
+  kind?: 'api';
   startedAt: string;
   durationMs: number;
   cases: LoggedCase[];
@@ -236,7 +262,7 @@ type RumoSaveResult = { ok: true; info: RumoInfo; project?: string } | { ok: fal
 type RumoPostResult = { ok: true; runUrl: string; recorded: number; unmatched: string[] } | { ok: false; error: string };
 
 interface HistoryEntry {
-  kind?: 'guide' | 'tutorial';
+  kind?: 'guide' | 'tutorial' | 'api';
   log: string;
   video: string;
   videoExists: boolean;
@@ -264,6 +290,7 @@ interface HistoryStep {
   console?: { at: string; level: string; text: string; source?: string; paused?: boolean }[];
   actions?: { at: string; kind: string; text: string; value?: string }[];
   notes?: { at: string; text: string }[];
+  exchanges?: LoggedApiCall[];
 }
 
 interface HistoryRequest {
@@ -345,6 +372,10 @@ interface RecorderApi {
   captureAbort(): Promise<void>;
   captureSnapshot(meta: RecordingMeta): void;
   saveRecording(meta: RecordingMeta): Promise<SaveResult>;
+  /** Starts keeping the exchanges of an API recording (main refuses /request and /exchange otherwise). */
+  apiBegin(): Promise<void>;
+  /** Saves an API recording: step log, .har and report. */
+  saveApiRecording(meta: RecordingMeta): Promise<SaveResult>;
   unsavedList(): Promise<UnsavedRecording[]>;
   unsavedSave(id: string): Promise<SaveResult>;
   unsavedDiscard(id: string): Promise<void>;
@@ -381,7 +412,7 @@ interface RecorderApi {
 /** A remote-control request from main (remote.ts): record, control or status. */
 interface RemoteRequest {
   id: number;
-  command: 'record' | 'control' | 'status' | 'note';
+  command: 'record' | 'control' | 'status' | 'note' | 'exchange';
   args: Record<string, unknown>;
 }
 

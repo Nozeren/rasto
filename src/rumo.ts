@@ -47,8 +47,12 @@ export async function testConnection(config: RumoConfig): Promise<string> {
   return project.name;
 }
 
-/** The files to send: the step log first (Rumo reads it as the report), then every clip, then the video. */
+/**
+ * The files to send: the step log first (Rumo reads it as the report), then every clip, then the video. An API
+ * recording has neither: its .har and HTML report go with the step log.
+ */
 export function recordingFiles(recording: SavedRecording): string[] {
+  if (recording.kind === 'api') return [recording.log, ...(recording.har ? [recording.har] : []), ...(recording.report ? [recording.report] : [])];
   const folder = path.dirname(recording.video);
   return [recording.log, ...recording.clips.map((clip) => path.join(folder, clip.file)), recording.video];
 }

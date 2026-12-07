@@ -183,6 +183,7 @@
       <div class="recording">
         <div class="rec-top">
           <span class="rec-dot" aria-hidden="true"></span><span id="rec-timer" class="rec-timer">00:00</span>
+          <span id="rec-api" class="pill rec-api" data-result="api" hidden title="An API recording: no video, the HTTP calls made during each step are the evidence">API</span>
           <span id="rec-case" class="rec-case"></span>
           <span id="rec-progress" class="rec-progress"></span>
         </div>
@@ -190,7 +191,14 @@
           <div id="rec-position" class="label"></div>
           <div><span id="rec-keyword" class="kw"></span> <span id="rec-text"></span></div>
         </div>
-        <div id="rec-steps" class="rec-steps"></div>
+        <div class="rec-body">
+          <div id="rec-steps" class="rec-steps"></div>
+          <section id="rec-calls-box" class="rec-calls-box" aria-labelledby="rec-calls-title" hidden>
+            <div class="rec-calls-head"><h2 id="rec-calls-title" class="label">Calls in this step</h2><span id="rec-calls-total" class="hint"></span></div>
+            <ol id="rec-calls" class="rec-calls"></ol>
+            <div id="rec-calls-empty" class="hint">No calls in this step yet. Requests sent through rasto_request (or logged by the pytest plugin) appear here as they happen.</div>
+          </section>
+        </div>
         <form id="note-form" class="note-form">
           <input id="note-text" type="text" maxlength="500" aria-label="Note for this step" placeholder="Add a note to this step (Ctrl+Alt+N), then Enter" autocomplete="off" spellcheck="true">
           <button type="submit">Add note</button>
@@ -220,6 +228,7 @@
               <option value="run">Test runs</option>
               <option value="guide">Guides</option>
               <option value="tutorial">Tutorials</option>
+              <option value="api">API recordings</option>
             </select>
             <select id="history-result" aria-label="Result">
               <option value="">All results</option>
@@ -265,7 +274,7 @@
               <div class="label">Clips</div>
               <div id="hr-clips" class="hr-clips"></div>
             </div>
-            <div class="label">Steps (click to jump)</div>
+            <div id="hr-steps-label" class="label">Steps (click to jump)</div>
             <div id="hr-steps" class="hr-steps"></div>
           </div>
         </aside>

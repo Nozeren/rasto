@@ -1,7 +1,8 @@
 /**
  * Posts a saved recording to a TestRail run: for each case with a TestRail id and a result, a result (Pass / Fail /
  * Blocked, the time it took, a comment with every step and its time in the video) with the evidence attached: the
- * case's clip (or the whole video), its failure clip, the step log and the .har.
+ * case's clip (or the whole video), its failure clip, the step log and the .har. An API recording has no video or clips:
+ * its result says each step's calls, and the step log, the .har and the HTML report are attached.
  */
 import { promises as fs } from 'fs';
 import path from 'path';
@@ -10,10 +11,14 @@ import { formatTime, isGuideRun, LoggedCase, NetworkSummary, RecordingMeta } fro
 import { addAttachmentToResult, addResultForCase, parseCaseId, STATUS_ID } from './testrail';
 
 export interface SavedRecording {
+  /** 'api': an API recording, no video (video is ''). */
+  kind?: 'api';
   /** Absolute paths. */
   video: string;
   log: string;
   har?: string;
+  /** The HTML report (attached for an API recording). */
+  report?: string;
   /** Paths relative to the recording's folder (as in the step log). */
   clips: SavedClip[];
   meta: RecordingMeta;
@@ -52,7 +57,27 @@ async function harCounts(har: string | undefined, label: string): Promise<{ requ
   }
 }
 
+/** An API recording's comment: the steps with their calls (time since the start), the notes and the call count. */
+function apiComment(recording: SavedRecording, c: LoggedCase): string {
+  const lines = [`API recording with Rasto: **${path.basename(recording.log)}**`, `Subject / config: ${recording.subject} / ${recording.config}`];
+  if (c.row) lines.push(`Examples row: ${c.row}`);
+  lines.push('', 'Steps and their calls (time since the start):');
+  for (const s of c.steps) {
+    lines.push(`- ${formatTime(s.atMs)} · ${s.section} ${s.position}/${s.total}: ${`${s.keyword} ${s.text}`.trim()}`);
+    for (const e of s.exchanges ?? []) {
+      const failed = e.status >= 400 || e.status === 0 || !!e.error;
+      lines.push(`  - ${failed ? '✗' : '✓'} ${e.method} ${e.status || e.error || 'no response'} ${e.url} (${e.timeMs} ms)`);
+    }
+    for (const n of s.notes ?? []) lines.push(`  - Note: ${n.text}`);
+  }
+  const calls = c.steps.flatMap((s) => s.exchanges ?? []);
+  const failed = calls.filter((e) => e.status >= 400 || e.status === 0 || !!e.error).length;
+  lines.push('', `Calls: ${plural(calls.length, 'call')}${failed ? `, ${failed} failed` : ''} (headers and bodies, secrets masked, in the .har and the report)`);
+  return lines.join('\n');
+}
+
 export async function resultComment(recording: SavedRecording, c: LoggedCase, span: { startMs: number; endMs: number }): Promise<string> {
+  if (recording.kind === 'api') return apiComment(recording, c);
   const lines = [
     `Recorded with Rasto: **${path.basename(recording.video)}**, from ${formatTime(span.startMs)} to ${formatTime(span.endMs)}`,
     `Subject / config: ${recording.subject} / ${recording.config}`,
@@ -112,7 +137,7 @@ export async function postRun(runId: number, recording: SavedRecording): Promise
 
     const mine = recording.clips.filter((clip) => clip.case === label);
     const caseClip = mine.find((clip) => clip.kind === 'case');
-    const files = [
+    const files = recording.kind === 'api' ? [recording.log, ...(recording.har ? [recording.har] : []), ...(recording.report ? [recording.report] : [])] : [
       caseClip ? path.join(folder, caseClip.file) : recording.video,
       ...mine.filter((clip) => clip.kind === 'failure').map((clip) => path.join(folder, clip.file)),
       recording.log,

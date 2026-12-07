@@ -17,8 +17,12 @@ export interface RemoteHandlers {
   windows(): Promise<unknown>;
   /** GET /tabs: the tabs of the browser on the debugging port (recordable headless) */
   tabs(): Promise<unknown>;
-  /** POST /record { feature, window | tab, subject?, config?, run? } */
+  /** POST /record { feature | steps, window | tab | api, subject?, config?, run? } */
   record(body: Record<string, unknown>): Promise<unknown>;
+  /** POST /request { method, url, headers?, body? | json?, timeoutMs? }: performed and logged in the API recording */
+  request(body: Record<string, unknown>): Promise<unknown>;
+  /** POST /exchange { request, response | error, startedAt, timeMs }: one made elsewhere, logged in the API recording */
+  exchange(body: Record<string, unknown>): Promise<unknown>;
   /** POST /control { action } */
   control(action: string): Promise<unknown>;
   /** POST /note { text }: a note on the step on screen */
@@ -44,6 +48,8 @@ export interface RemoteHandlers {
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
+/** /request and /exchange carry bodies of up to 1 MB each (request and response): room for both, JSON-escaped. */
+const MAX_EXCHANGE_BYTES = 6 * 1024 * 1024;
 
 let server: http.Server | null = null;
 let token = '';
@@ -58,13 +64,18 @@ function authorized(request: http.IncomingMessage): boolean {
   return sent.length === expected.length && timingSafeEqual(sent, expected);
 }
 
-async function readBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
-  let body = '';
+async function readBody(request: http.IncomingMessage, max = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let length = 0;
   for await (const chunk of request) {
-    body += chunk;
-    if (body.length > MAX_BODY_BYTES) throw new Error('Request body too large');
+    length += (chunk as Buffer).length;
+    if (length > max) throw new Error('Request body too large');
+    chunks.push(chunk as Buffer);
   }
-  return body ? (JSON.parse(body) as Record<string, unknown>) : {};
+  if (!length) return {};
+  const parsed = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The request body must be a JSON object');
+  return parsed as Record<string, unknown>;
 }
 
 async function route(request: http.IncomingMessage, handlers: RemoteHandlers): Promise<[number, unknown]> {
@@ -74,7 +85,10 @@ async function route(request: http.IncomingMessage, handlers: RemoteHandlers): P
   if (key === 'GET /status') return [200, await handlers.status()];
   if (key === 'GET /windows') return [200, await handlers.windows()];
   if (key === 'GET /tabs') return [200, await handlers.tabs()];
-  if (key === 'POST /record') return [200, await handlers.record(await readBody(request))];
+  // Room for `steps` text (up to 256 KB).
+  if (key === 'POST /record') return [200, await handlers.record(await readBody(request, 512 * 1024))];
+  if (key === 'POST /request') return [200, await handlers.request(await readBody(request, MAX_EXCHANGE_BYTES))];
+  if (key === 'POST /exchange') return [200, await handlers.exchange(await readBody(request, MAX_EXCHANGE_BYTES))];
   if (key === 'POST /control') return [200, await handlers.control(String((await readBody(request)).action ?? ''))];
   if (key === 'POST /note') return [200, await handlers.note(String((await readBody(request)).text ?? ''))];
   if (key === 'GET /tutorial/schema') return [200, await handlers.tutorialSchema()];
