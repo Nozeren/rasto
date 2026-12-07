@@ -172,26 +172,32 @@ function partNames(head: string): string[] | null {
 }
 
 /**
- * multipart/form-data: the parts named like a secret are masked, and so is a part whose name can't be told for sure;
- * binary parts (files) are kept as their size only. The boundary comes from the type, or from the body's first line
- * when the type is missing. Without one, the text goes to the other rules (redactUnknown).
+ * multipart/*: the parts named like a secret are masked, and so is a form-data part whose name can't be told for sure
+ * or any part without a blank line after its headers (fail closed). Other text parts are redacted by their own
+ * Content-Type (a JSON part's password, a form part's token); binary parts (files) are kept as their size only. The
+ * boundary comes from the type, or from the body's first line when the type is missing. Without one, the text goes to
+ * the other rules (redactUnknown).
  */
 function redactMultipart(text: string, mimeType: string): string {
+  const formData = !/^\s*multipart\/(?!form-data)/i.test(mimeType);
   const boundary = /boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(mimeType)?.slice(1).find(Boolean) ?? /^--([^\r\n]{1,200})\r?\n/.exec(text)?.[1];
   if (!boundary || !text.includes(`--${boundary}`)) return redactUnknown(text);
   const parts = text.split(`--${boundary}`);
   return parts.map((part, i) => {
     if (i === 0 || part.startsWith('--')) return part;
     const split = part.indexOf('\r\n\r\n') >= 0 ? part.indexOf('\r\n\r\n') + 4 : part.indexOf('\n\n') >= 0 ? part.indexOf('\n\n') + 2 : -1;
-    if (split < 0) return part;
+    if (split < 0) return `${REDACTED}${part.endsWith('\r\n') ? '\r\n' : part.endsWith('\n') ? '\n' : ''}`;
     const head = part.slice(0, split);
     const end = part.endsWith('\r\n') ? part.length - 2 : part.endsWith('\n') ? part.length - 1 : part.length;
     const content = part.slice(split, end);
     const names = partNames(head);
-    // Each full name is checked, and the words of one with spaces in it too ("user password").
-    if (names === null || names.some((name) => isSecretParam(name) || name.split(/\s+/).some(isSecretParam))) return `${head}${REDACTED}${part.slice(end)}`;
-    if (/[\0�]/.test(content)) return `${head}[binary, ${Buffer.byteLength(content)} bytes]${part.slice(end)}`;
-    return part;
+    // A form-data part must have a name we can read; in multipart/related or mixed a part without Content-Disposition
+    // is normal and goes by its type. Each full name is checked, and the words of one with spaces in it too.
+    const unnamedOk = !formData && !/^content-disposition:/im.test(head);
+    if ((names === null && !unnamedOk) || names?.some((name) => isSecretParam(name) || name.split(/\s+/).some(isSecretParam))) return `${head}${REDACTED}${part.slice(end)}`;
+    if (/[\0\uFFFD]/.test(content)) return `${head}[binary, ${Buffer.byteLength(content)} bytes]${part.slice(end)}`;
+    const partType = /^content-type:(.*)$/im.exec(head)?.[1].trim() ?? '';
+    return `${head}${redactBody(content, partType)}${part.slice(end)}`;
   }).join(`--${boundary}`);
 }
 
@@ -201,7 +207,7 @@ function redactMultipart(text: string, mimeType: string): string {
  */
 export function redactBody(text: string, mimeType: string): string {
   if (/jwt/i.test(mimeType)) return REDACTED;
-  if (/multipart\/form-data/i.test(mimeType)) return redactMultipart(text, mimeType);
+  if (/multipart\//i.test(mimeType)) return redactMultipart(text, mimeType);
   if (/x-www-form-urlencoded/i.test(mimeType)) return redactPairs(text) ?? text;
   if (!mimeType.trim() || /^(text\/plain|application\/octet-stream|binary\/octet-stream)/i.test(mimeType)) return redactUnknown(text);
   if (/json/i.test(mimeType) || /^\s*[[{]/.test(text)) {

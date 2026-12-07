@@ -225,6 +225,25 @@ check('a body of unknown type is never stored raw on a guess', () => {
   assert.equal(ex({ body: 'hello world' }).request.body, 'hello world');
 });
 
+check('multipart: malformed parts fail closed, text parts by their own type, related/mixed too', () => {
+  const store = (body, type) => api.redactExchange(api.checkExchange({ request: { method: 'POST', url: 'http://h/', body, headers: { 'content-type': type } }, response: { status: 200 } }), false).request.body;
+  const b = 'XB';
+  // 1. A part with no blank line after its headers.
+  noSecret(store(`--${b}\r\nContent-Disposition: form-data; name="password"\r\nM-SECRET\r\n--${b}--\r\n`, `multipart/form-data; boundary=${b}`), 'malformed part');
+  // 2. A JSON part named innocently, holding a password; a form part with a token.
+  const typed = store(`--${b}\r\nContent-Disposition: form-data; name="data"\r\nContent-Type: application/json\r\n\r\n{"user":"ann","password":"J-SECRET"}\r\n--${b}\r\nContent-Disposition: form-data; name="meta"\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nx=1&token=F-SECRET\r\n--${b}\r\nContent-Disposition: form-data; name="title"\r\n\r\nhello world\r\n--${b}--\r\n`, `multipart/form-data; boundary=${b}`);
+  noSecret(typed, 'typed parts');
+  assert.match(typed, /"user":"ann"/);
+  assert.match(typed, /hello world/);
+  // 3. multipart/related and mixed: unnamed parts go by their type, secrets masked, the rest kept.
+  for (const type of [`multipart/related; boundary=${b}`, `multipart/mixed; boundary=${b}`]) {
+    const out = store(`--${b}\r\nContent-Type: application/json\r\n\r\n{"id":7,"client_secret":"R-SECRET"}\r\n--${b}\r\nContent-Type: text/plain\r\n\r\njust text\r\n--${b}--\r\n`, type);
+    noSecret(out, type);
+    assert.match(out, /"id":7/);
+    assert.match(out, /just text/);
+  }
+});
+
 check('Keep secrets on: stored as it was (still capped)', () => {
   const stored = api.redactExchange(api.checkExchange({ request: { method: 'GET', url: 'http://h/x?token=KEPT' }, response: { status: 200, body: '{"password":"KEPT"}', headers: { 'content-type': 'application/json' } } }), true);
   assert.match(stored.request.url, /KEPT/);
