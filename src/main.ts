@@ -4,7 +4,7 @@
  * HTTP exchanges until it is saved (api.ts), and serves the optional remote control (see remote.ts).
  */
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, screen, shell, systemPreferences } from 'electron';
-import { promises as fs, rmSync } from 'fs';
+import { existsSync, promises as fs, rmSync } from 'fs';
 import path from 'path';
 import { buildApiHar, checkExchange, checkRequest, Exchange, ExchangePlace, failedExchange, perform, redactExchange } from './api';
 import { compress } from './compress';
@@ -17,24 +17,46 @@ import { Feature, hasGherkinStructure, parseGherkin } from './gherkin';
 import { parseGuide } from './guide';
 import { baseName, guideToken, isGuideRun, listHistory, NetworkSummary, nextSeq, outputFolder, readHarRequests, RecordingMeta, writeChapters, writeStepLog } from './output';
 import { remoteInfoPath, startRemote, stopRemote } from './remote';
+import { ffmpegPath } from './compress';
 import { postRun, SavedRecording } from './report';
 import { startScreencast, stopScreencast, tabThumbnail } from './screencast';
 import { HotkeyAction, loadSettings, OutputSettings, Preferences, remember, saveSettings, Settings } from './settings';
 import { credentialSource, loadCase, loadRun, parseCaseId, parseRunId, setCredentials, testConnection } from './testrail';
 import { postRecording, RumoConfig, testConnection as testRumoConnection } from './rumo';
-import { evidence, frames, listRecordings } from './evidence';
+import { evidence, findRecording, frames, listRecordings } from './evidence';
+import { DEFAULT_VOICE, PIPER_HOME } from './tutorial/voice';
 import { cancelJob, checkScript, describeJob, findJob, Job, prune, recentJobs, renderedLogs, renderScript, setupTutorialJobs, stopAllJobs } from './tutorialjobs';
 import { EXAMPLE, FORMAT } from './tutorial/schema';
 import { appendChunk, beginCapture, discardUnsaved, endCapture, isCapturing, listUnsaved, writeSnapshot } from './unsaved';
 
+// RASTO_USER_DATA: another user-data folder (settings, remote.json, the single-instance lock), e.g. for tests that must
+// not touch the everyday Rasto. Before anything reads a path, and before the lock is taken.
+if (process.env.RASTO_USER_DATA) app.setPath('userData', path.resolve(process.env.RASTO_USER_DATA));
+
+/** The allow-list of `rasto config` (bin/config-keys.js), shared with the CLI, which edits settings.json while Rasto is stopped. */
+const configKeys = require(path.join(__dirname, '..', 'bin', 'config-keys.js')) as {
+  KEYS: Record<string, { secret?: boolean; at: string[] }>;
+  isSecret(key: string): boolean;
+  parseValue(key: string, raw: unknown, home?: string): unknown;
+  getValue(settings: unknown, key: string): unknown;
+  setValue(settings: unknown, key: string, value: unknown): void;
+  listValues(settings: unknown): Record<string, unknown>;
+};
 
 let mainWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
 let settings: Settings;
-/** `--hidden` (or RASTO_HIDDEN=1): never show the main window by itself, e.g. for an agent recording a headless browser. */
-const startHidden = process.argv.includes('--hidden') || process.env.RASTO_HIDDEN === '1';
-/** Nobody is there to answer a question: an agent's run, or the development snapshot below. */
-const unattended = startHidden || !!process.env.RASTO_SNAPSHOT;
+/**
+ * `--hidden` (or RASTO_HIDDEN=1): nothing shows the main window by itself (Done, errors and "Stop and save?" go to the
+ * remote status instead), e.g. started by `rasto start` or an agent. `--show` (or `rasto show`) ends it.
+ */
+let hidden = (process.argv.includes('--hidden') || process.env.RASTO_HIDDEN === '1') && !process.argv.includes('--show');
+/** `--remote`: serve the remote control for this session, whatever ⚙ Settings says (the saved setting is not changed). */
+let sessionRemote = process.argv.includes('--remote');
+/** `--no-hud`: window and screen recordings show no HUD this session (unattended runs). */
+let sessionNoHud = process.argv.includes('--no-hud');
+/** Nobody is there to answer a question: hidden, or the development snapshot below. */
+const unattended = () => hidden || !!process.env.RASTO_SNAPSHOT;
 
 type StoredExchange = { exchange: Exchange; place: ExchangePlace };
 
@@ -77,7 +99,7 @@ let askingToStop = false;
  * capture and leave the HUD looking live. Stopping goes the usual way, so the video is saved.
  */
 function guardRecording(event: Electron.Event): void {
-  if (unattended || !recordingInProgress()) return;
+  if (unattended() || !recordingInProgress()) return;
   event.preventDefault();
   if (askingToStop) return;
   askingToStop = true;
@@ -111,7 +133,7 @@ async function recorderCrashed(reason: string): Promise<void> {
     await saveCrashedApi().catch((error: Error) => console.error(`[save] API calls after a crash: ${error.message}`));
   }
   mainWindow?.webContents.reload();
-  if (!startHidden) mainWindow?.show();
+  if (!hidden) mainWindow?.show();
 }
 
 function createWindow(): void {
@@ -119,7 +141,7 @@ function createWindow(): void {
     width: 1200,
     height: 820,
     title: 'Rasto',
-    show: !startHidden,
+    show: !hidden,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -129,6 +151,8 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
+  const loaded = mainWindow.webContents;
+  rendererReady = new Promise((resolve) => loaded.once('did-finish-load', () => resolve()));
   mainWindow.loadFile(path.join(__dirname, '..', 'static', 'index.html'));
   mainWindow.on('close', guardRecording);
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
@@ -170,8 +194,23 @@ function createWindow(): void {
 const HUD_WIDTH = 660;
 const HUD_HEIGHT = 124;
 
-function openHud(): void {
-  if (hudWindow) return;
+/** The main window was hidden for a recording without a HUD (closeHud brings it back, as with a HUD). */
+let hidMainForRecording = false;
+
+/** No HUD this session (`--no-hud`) or by the saved preference (`rasto config set recording.hud false`). */
+const noHud = () => sessionNoHud || settings?.preferences.hud === false;
+
+/**
+ * Opens the HUD for a window or screen recording; answers whether it is shown. Without it (`wanted` false: the
+ * recording asked for none, or noHud()) the main window still steps aside, so it isn't in the video.
+ */
+function openHud(wanted = true): boolean {
+  if (hudWindow) return true;
+  if (!wanted || noHud()) {
+    hidMainForRecording = !!mainWindow?.isVisible();
+    mainWindow?.hide();
+    return false;
+  }
   const area = screen.getPrimaryDisplay().workArea;
   hudWindow = new BrowserWindow({
     width: HUD_WIDTH,
@@ -210,13 +249,15 @@ function openHud(): void {
     if (level >= 2) console.error(`[hud] ${message} (${path.basename(sourceId)}:${line})`);
   });
   mainWindow?.hide();
+  return true;
 }
 
 function closeHud(): void {
-  if (!hudWindow) return;
-  hudWindow.destroy();
+  if (!hudWindow && !hidMainForRecording) return;
+  hudWindow?.destroy();
   hudWindow = null;
-  if (startHidden) return;
+  hidMainForRecording = false;
+  if (hidden) return;
   mainWindow?.show();
   mainWindow?.focus();
 }
@@ -230,6 +271,8 @@ ipcMain.on('note-open', () => {
     hudWindow.webContents.send('hud-note-open');
     return;
   }
+  // Hidden: notes come through the remote control (rasto note); nothing pops up.
+  if (hidden) return;
   mainWindow?.show();
   mainWindow?.focus();
   mainWindow?.webContents.send('note-focus');
@@ -240,7 +283,7 @@ ipcMain.on('hud-note', (_event, text: string | null) => {
   if (text) mainWindow?.webContents.send('note-add', text);
 });
 
-ipcMain.handle('hud-open', async () => openHud());
+ipcMain.handle('hud-open', async (_event, wanted?: boolean) => openHud(wanted !== false));
 ipcMain.handle('hud-close', async () => closeHud());
 ipcMain.on('hud-state', (_event, state: unknown) => hudWindow?.webContents.send('hud-state', state));
 ipcMain.on('hud-action', (_event, action: string) => {
@@ -418,7 +461,7 @@ ipcMain.handle('api-begin', async () => {
   apiRun = { exchanges: [], abort: new AbortController() };
 });
 ipcMain.handle('api-end', async () => endApiRun());
-ipcMain.handle('save-api-recording', async (_event, meta: RecordingMeta) => saveApiRecording(meta));
+ipcMain.handle('save-api-recording', async (_event, meta: RecordingMeta) => whileSaving(() => saveApiRecording(meta)));
 
 // Recording in progress: the capture goes to disk as it comes (unsaved.ts).
 ipcMain.handle('capture-begin', async () => beginCapture(settings.output, (error) => {
@@ -436,7 +479,19 @@ ipcMain.on('capture-snapshot', (_event, meta: RecordingMeta) => {
 /** The network log of a capture that couldn't be saved, so that trying again still writes its .har. */
 let unsavedRequests: { id: string; requests: RawRequest[] | null } | null = null;
 
-ipcMain.handle('save-recording', async (_event, meta: RecordingMeta) => {
+/** Saves under way (a video being compressed, an API recording being written): quitting waits for them. */
+let saving = 0;
+
+async function whileSaving<T>(work: () => Promise<T>): Promise<T> {
+  saving += 1;
+  try {
+    return await work();
+  } finally {
+    saving -= 1;
+  }
+}
+
+ipcMain.handle('save-recording', async (_event, meta: RecordingMeta) => whileSaving(async () => {
   // The final step log, in case this save fails and is tried again.
   await writeSnapshot(meta).catch((error: Error) => console.error(`[unsaved] snapshot: ${error.message}`));
   const capture = await endCapture();
@@ -451,19 +506,23 @@ ipcMain.handle('save-recording', async (_event, meta: RecordingMeta) => {
   }
   unsavedRequests = { id: capture.id, requests };
   return { ...(result as object), id: capture.id };
-});
+}));
 
-ipcMain.handle('unsaved-list', async () => (await listUnsaved()).map((u) => ({
-  id: u.id,
-  bytes: u.bytes,
-  startedAt: u.meta.startedAt,
-  durationMs: u.meta.durationMs,
-  cases: u.meta.cases.map((c) => (c.guide ? c.title : c.row ? `${c.id} · ${c.row}` : c.id)),
-  folder: outputFolder(u.output),
-})));
+async function unsavedList() {
+  return (await listUnsaved()).map((u) => ({
+    id: u.id,
+    bytes: u.bytes,
+    startedAt: u.meta.startedAt,
+    durationMs: u.meta.durationMs,
+    cases: u.meta.cases.map((c) => (c.guide ? c.title : c.row ? `${c.id} · ${c.row}` : c.id)),
+    folder: outputFolder(u.output),
+  }));
+}
 
-/** Saves a capture left by a crash, where it was going to be saved, with the step log as it was last written. */
-ipcMain.handle('unsaved-save', async (_event, id: string) => {
+ipcMain.handle('unsaved-list', async () => unsavedList());
+
+/** Saves a capture left by a crash (or a failed save), where it was going, with the step log as last written. */
+async function unsavedSave(id: string): Promise<unknown> {
   const found = (await listUnsaved()).find((u) => u.id === id);
   if (!found) return { ok: false, error: 'That recording is gone', raw: '' };
   const requests = unsavedRequests?.id === id ? unsavedRequests.requests : null;
@@ -473,7 +532,9 @@ ipcMain.handle('unsaved-save', async (_event, id: string) => {
     return result;
   }
   return { ...(result as object), id };
-});
+}
+
+ipcMain.handle('unsaved-save', async (_event, id: string) => whileSaving(() => unsavedSave(id)));
 
 ipcMain.handle('unsaved-discard', async (_event, id: string) => discardUnsaved(id));
 
@@ -688,15 +749,19 @@ const RENDERER_TIMEOUT_MS = 30_000;
 const pendingReplies = new Map<number, (result: unknown) => void>();
 let nextRequestId = 1;
 
-function askRenderer(command: string, args: unknown = {}): Promise<unknown> {
-  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve({ ok: false, error: 'The Rasto window is closed' });
+/** Resolved once the page has loaded: a command sent before would be lost (the remote control answers from the start). */
+let rendererReady: Promise<void> = Promise.resolve();
+
+async function askRenderer(command: string, args: unknown = {}, timeoutMs = RENDERER_TIMEOUT_MS): Promise<unknown> {
+  await Promise.race([rendererReady, new Promise((resolve) => setTimeout(resolve, RENDERER_TIMEOUT_MS))]);
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'The Rasto window is closed' };
   const id = nextRequestId++;
   mainWindow.webContents.send('remote-command', { id, command, args });
   return new Promise((resolve) => {
     pendingReplies.set(id, resolve);
     setTimeout(() => {
-      if (pendingReplies.delete(id)) resolve({ ok: false, error: 'Rasto did not answer within 30 s; check the status before retrying' });
-    }, RENDERER_TIMEOUT_MS);
+      if (pendingReplies.delete(id)) resolve({ ok: false, error: `Rasto did not answer within ${Math.round(timeoutMs / 1000)} s; check the status before retrying` });
+    }, timeoutMs);
   });
 }
 
@@ -876,10 +941,14 @@ const MAX_STEPS_TEXT = 256 * 1024;
 async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
   const given = (value: unknown) => value !== undefined && value !== null && value !== '';
   if (given(body.api) && typeof body.api !== 'boolean') return { ok: false, error: 'api must be true or false' };
+  if (given(body.hud) && typeof body.hud !== 'boolean') return { ok: false, error: 'hud must be true or false' };
   const api = body.api === true;
   if (given(body.steps) && typeof body.steps !== 'string') return { ok: false, error: 'steps must be text: a Feature / Scenario, or Given / When / Then lines' };
   const steps = typeof body.steps === 'string' && body.steps.trim() ? body.steps : '';
-  if (given(body.feature) === !!steps) return { ok: false, error: 'give feature (the absolute path of a .feature file or a .md guide) or steps (Gherkin text), not both' };
+  if ([given(body.feature), !!steps, given(body.testrail)].filter(Boolean).length !== 1) {
+    return { ok: false, error: 'give one of feature (the absolute path of a .feature file or a .md guide), steps (Gherkin text) or testrail (C101,C102 or R100)' };
+  }
+  if (given(body.testrail)) return remoteRecordTestRail(body, api);
   if (steps.length > MAX_STEPS_TEXT) return { ok: false, error: 'steps is longer than 256 KB' };
   const featurePath = String(body.feature ?? '');
   if (!steps && !path.isAbsolute(featurePath)) return { ok: false, error: 'feature must be an absolute path to a .feature file or a .md guide' };
@@ -889,7 +958,49 @@ async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
     const feature = parseSteps(steps || (await fs.readFile(featurePath, 'utf-8')));
     if (api && feature.kind === 'guide') return { ok: false, error: 'a guide is a how-to video, not an API test: give Gherkin steps for an API recording' };
     const target = api ? { api: true } : body.tab ? { tab: String(body.tab) } : { window: String(body.window) };
-    return await askRenderer('record', { feature, source: steps ? 'Steps' : path.basename(featurePath), ...target, subject: body.subject, config: body.config, run: body.run });
+    return await askRenderer('record', { feature, source: steps ? 'Steps' : path.basename(featurePath), ...target, subject: body.subject, config: body.config, run: body.run, hud: body.hud });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** The window, tab or API target of a recording, checked as remoteRecord does. */
+function recordTarget(body: Record<string, unknown>, api: boolean): Record<string, unknown> | string {
+  if (api && (body.window || body.tab)) return 'an API recording has no window or tab: give api: true, or window / tab for a video';
+  if (!api && !body.window && !body.tab) return 'window (part of a window or screen title) or tab (part of a browser tab title or URL) is required, or api: true for an API recording';
+  return api ? { api: true } : body.tab ? { tab: String(body.tab) } : { window: String(body.window) };
+}
+
+const MAX_TESTRAIL_CASES = 200;
+
+/**
+ * POST /record { testrail: "C101,C102" | "R100" }: the cases loaded from TestRail, as ① Cases does when you type them.
+ * A run queues all its tests and, unless `run` says otherwise, posts the results back to it once saved (as the
+ * window fills ③ Run when a run is loaded).
+ */
+async function remoteRecordTestRail(body: Record<string, unknown>, api: boolean): Promise<unknown> {
+  const target = recordTarget(body, api);
+  if (typeof target === 'string') return { ok: false, error: target };
+  const value = String(body.testrail).trim();
+  try {
+    const runMatch = /^(?:r|run)\s*(\d+)$/i.exec(value);
+    let ids: number[];
+    let run = body.run;
+    if (runMatch) {
+      const loaded = await loadRun(Number(runMatch[1]));
+      ids = loaded.tests.map((t) => parseCaseId(t.caseId)).filter((id): id is number => id !== null);
+      if (!ids.length) return { ok: false, error: `Run R${loaded.id} has no tests` };
+      run ??= `R${loaded.id}`;
+    } else {
+      const parts = value.split(/[\s,]+/).filter(Boolean);
+      ids = parts.map((part) => parseCaseId(part)).filter((id): id is number => id !== null);
+      if (ids.length !== parts.length || !ids.length) return { ok: false, error: `testrail must be case ids (C101,C102) or one run (R100), got "${value}"` };
+    }
+    if (ids.length > MAX_TESTRAIL_CASES) return { ok: false, error: `At most ${MAX_TESTRAIL_CASES} cases at a time` };
+    const features: Feature[] = [];
+    for (const id of ids) features.push(await loadCase(id));
+    if (api && features.some((f) => f.kind === 'guide')) return { ok: false, error: 'a guide is not an API test' };
+    return await askRenderer('record', { feature: features[0], features, source: value, ...target, subject: body.subject, config: body.config, run, hud: body.hud });
   } catch (error) {
     return failure(error);
   }
@@ -947,12 +1058,204 @@ async function remoteExchange(body: Record<string, unknown>): Promise<unknown> {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Rasto without the window (docs/design/headless.md): ping, show, quit, settings, doctor, and the Done screen's actions.
+
+/** GET /ping: answered here, without the page, so `rasto start` knows the app is up; also what the CLI shows. */
+async function remotePing(): Promise<unknown> {
+  return {
+    ok: true,
+    pid: process.pid,
+    version: app.getVersion(),
+    hidden,
+    visible: !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible(),
+    hud: !!hudWindow && hudWindow.isVisible(),
+    noHud: noHud(),
+    remote: { session: sessionRemote, saved: settings.preferences.remoteControl },
+    recording: recordingInProgress(),
+    saving: saving > 0,
+    userData: app.getPath('userData'),
+  };
+}
+
+/** Shows the window and ends hidden mode: someone is looking now. */
+function showMain(): void {
+  hidden = false;
+  if (process.platform === 'darwin') void app.dock?.show();
+  if (app.isReady() && settings) bringToFront();
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Busy saving: a recording that runs or is being saved, or results being posted to TestRail. */
+async function busy(): Promise<boolean> {
+  if (recordingInProgress() || saving > 0) return true;
+  const status = (await askRenderer('status').catch(() => null)) as { testrail?: { state?: string } | null; compressing?: boolean } | null;
+  return status?.testrail?.state === 'posting' || !!status?.compressing;
+}
+
+/**
+ * Stops a recording that runs and waits until it is saved (and posted, when asked), then quits. Quiet for a second
+ * counts as done: between the stop and the save the page makes a few calls, each of which keeps it "busy".
+ */
+let quitting = false;
+async function quitAfterSaving(): Promise<void> {
+  if (quitting) return;
+  quitting = true;
+  if (recordingInProgress()) mainWindow?.webContents.send('hotkey', 'stop');
+  const deadline = Date.now() + 30 * 60_000;
+  let quietSince = 0;
+  while (Date.now() < deadline) {
+    await sleep(250);
+    if (await busy()) quietSince = 0;
+    else if (!quietSince) quietSince = Date.now();
+    else if (Date.now() - quietSince >= 1000) break;
+  }
+  app.quit();
+}
+
+/** POST /quit { force }: refuses while recording, unless force (stop, save, then quit). Answers before quitting. */
+async function remoteQuit(body: Record<string, unknown>): Promise<unknown> {
+  const recording = recordingInProgress();
+  if ((recording || saving > 0) && body.force !== true) {
+    return {
+      ok: false,
+      recording,
+      saving: saving > 0,
+      error: recording
+        ? 'Rasto is recording: end it first (rasto stop-recording, or pass / fail the last case), or rasto stop --force to stop, save and quit'
+        : 'Rasto is saving a recording: wait for it, or rasto stop --force to quit once it is saved',
+    };
+  }
+  setTimeout(() => void quitAfterSaving(), 50);
+  return { ok: true, quitting: true, pid: process.pid, savingFirst: recording || saving > 0 };
+}
+
+/** Tells the page the settings changed outside its dialog (rasto config), so it uses the new ones. */
+function settingsChanged(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('settings-changed', settings);
+}
+
+/**
+ * POST /config: {} lists, { key } reads, { key, value } sets (bin/config-keys.js has the keys). A secret is encrypted
+ * with the OS keychain as the Settings window does, and never answered back.
+ */
+async function remoteConfig(body: Record<string, unknown>): Promise<unknown> {
+  try {
+    if (body.key === undefined) return { ok: true, settings: configKeys.listValues(settings), file: path.join(app.getPath('userData'), 'settings.json') };
+    const key = String(body.key);
+    if (!('value' in body)) return { ok: true, key, value: configKeys.getValue(settings, key) };
+    const value = configKeys.parseValue(key, body.value, app.getPath('home'));
+    if (configKeys.isSecret(key)) {
+      const secret = String(value);
+      if (secret && !safeStorage.isEncryptionAvailable()) return { ok: false, error: 'The system keychain is not available, so the secret cannot be stored safely.' };
+      const encrypted = secret ? safeStorage.encryptString(secret).toString('base64') : '';
+      if (key === 'testrail.key') settings.testrail.apiKeyEncrypted = encrypted;
+      else settings.rumo.tokenEncrypted = encrypted;
+    } else {
+      configKeys.setValue(settings, key, value);
+    }
+    await saveSettings(settings);
+    if (key.startsWith('testrail.')) applyTestRailCredentials();
+    if (key === 'recording.remoteControl') await applyRemoteControl();
+    settingsChanged();
+    return { ok: true, key, value: configKeys.getValue(settings, key) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** POST /config/test { service: testrail | rumo }: the "Test connection" buttons of ⚙ Settings. */
+async function remoteConfigTest(body: Record<string, unknown>): Promise<unknown> {
+  try {
+    if (body.service === 'testrail') {
+      await testConnection();
+      return { ok: true, service: 'testrail', info: testRailInfo() };
+    }
+    if (body.service === 'rumo') {
+      const config = rumoConfig();
+      if (!config) return { ok: false, error: 'Rumo is not set up: rasto config set rumo.url / rumo.project / rumo.token', info: rumoInfo() };
+      return { ok: true, service: 'rumo', project: await testRumoConnection(config), info: rumoInfo() };
+    }
+    return { ok: false, error: 'service must be testrail or rumo' };
+  } catch (error) {
+    return { ...failure(error), service: body.service };
+  }
+}
+
+/** GET /doctor: what this Rasto needs and has, for `rasto doctor` to print with what to fix. */
+async function remoteDoctor(): Promise<unknown> {
+  const exists = (file: string | null) => !!file && existsSync(file);
+  const port = settings.preferences.browserPort;
+  const tabs = await listTabs(port).catch(() => null);
+  const piperBin = path.join(PIPER_HOME, 'venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'piper.exe' : 'piper');
+  const voice = path.join(PIPER_HOME, 'voices', `${DEFAULT_VOICE}.onnx`);
+  return {
+    ok: true,
+    version: app.getVersion(),
+    platform: process.platform,
+    userData: app.getPath('userData'),
+    recordings: { folder: settings.output.root, exists: exists(settings.output.root) },
+    ffmpeg: { path: ffmpegPath, ok: exists(ffmpegPath) },
+    keychain: safeStorage.isEncryptionAvailable(),
+    screenAccess: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted',
+    display: process.platform === 'linux' ? { DISPLAY: process.env.DISPLAY ?? null, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY ?? null } : undefined,
+    browser: { port, reachable: tabs !== null, tabs: tabs?.length ?? 0 },
+    piper: { home: PIPER_HOME, ok: exists(piperBin), voice: DEFAULT_VOICE, voiceOk: exists(voice) },
+    testrail: testRailInfo(),
+    rumo: rumoInfo(),
+    remote: { session: sessionRemote, saved: settings.preferences.remoteControl },
+    hidden,
+    noHud: noHud(),
+  };
+}
+
+/** POST /post/testrail { run }: the Done screen's "Post to TestRail", for the recording just saved. */
+async function remotePostTestRail(body: Record<string, unknown>): Promise<unknown> {
+  if (parseRunId(String(body.run ?? '')) === null) return { ok: false, error: `run must be a TestRail run (R100 or 100), got "${body.run ?? ''}"` };
+  if (!lastSaved) return { ok: false, error: 'No recording saved since Rasto started: TestRail gets the one just saved (record with run to post as it saves)' };
+  return askRenderer('post-testrail', { run: String(body.run) }, 10 * 60_000);
+}
+
+/** POST /post/rumo { recording? }: sends a recording to Rumo (default: the one just saved), like "Send to Rumo". */
+async function remotePostRumo(body: Record<string, unknown>): Promise<unknown> {
+  const config = rumoConfig();
+  if (!config) return { ok: false, error: 'Rumo is not set up: rasto config set rumo.url / rumo.project / rumo.token' };
+  try {
+    let recording: SavedRecording | null = lastSaved;
+    if (body.recording) {
+      const entry = await findRecording(settings.output.root, await renderedLogs(), String(body.recording));
+      if (entry.kind === 'guide' || entry.kind === 'tutorial') return { ok: false, error: 'Guides and tutorials are not test runs: Rumo takes test recordings' };
+      const report = entry.log.replace(/\.json$/, '.html');
+      recording = {
+        ...(entry.kind === 'api' ? { kind: 'api' as const } : {}),
+        video: entry.video,
+        log: entry.log,
+        har: entry.har,
+        report: existsSync(report) ? report : undefined,
+        clips: entry.clips.map((clip) => ({ ...clip, file: path.relative(path.dirname(entry.log), clip.file) })),
+        meta: { startedAt: entry.startedAt, durationMs: 0, cases: [], timeline: [] } as unknown as RecordingMeta,
+        subject: entry.subject,
+        config: entry.config,
+        network: entry.network,
+      };
+    }
+    if (!recording) return { ok: false, error: 'No recording saved since Rasto started: give one (an id from rasto recordings)' };
+    return { ok: true, log: recording.log, ...(await postRecording(config, recording)) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 let remoteChange: Promise<void> = Promise.resolve();
 
-/** Starts or stops the API to match the setting, one change at a time; if it can't start, the setting goes back off. */
+/**
+ * Starts or stops the API to match the setting (or `--remote` for this session), one change at a time; if it can't
+ * start, the saved setting goes back off.
+ */
 function applyRemoteControl(): Promise<void> {
   remoteChange = remoteChange.then(async () => {
-    if (!settings.preferences.remoteControl) {
+    if (!settings.preferences.remoteControl && !sessionRemote) {
       await stopRemote();
       return;
     }
@@ -974,12 +1277,36 @@ function applyRemoteControl(): Promise<void> {
         frames: remoteFrames,
         recordings: remoteRecordings,
         evidence: remoteEvidence,
+        ping: remotePing,
+        show: async () => {
+          showMain();
+          return remotePing();
+        },
+        quit: remoteQuit,
+        config: remoteConfig,
+        configTest: remoteConfigTest,
+        doctor: remoteDoctor,
+        unsaved: async () => ({ ok: true, unsaved: await unsavedList() }),
+        unsavedSave: async (id) => {
+          if (recordingInProgress()) return { ok: false, error: 'Not while recording' };
+          return whileSaving(() => unsavedSave(id));
+        },
+        unsavedDiscard: async (id) => {
+          if (!(await listUnsaved()).some((u) => u.id === id)) return { ok: false, error: `No unsaved recording ${id}` };
+          await discardUnsaved(id);
+          return { ok: true, discarded: id };
+        },
+        retrySave: () => askRenderer('retry-save'),
+        postTestRail: remotePostTestRail,
+        postRumo: remotePostRumo,
       });
     } catch (error) {
       console.error(`[remote] could not start: ${(error as Error).message}`);
       await stopRemote();
-      settings.preferences.remoteControl = false;
-      await saveSettings(settings);
+      if (!sessionRemote) {
+        settings.preferences.remoteControl = false;
+        await saveSettings(settings);
+      }
     }
   });
   return remoteChange;
@@ -1124,13 +1451,42 @@ function bringToFront(): void {
   mainWindow.focus();
 }
 
-// One Rasto at a time: launching it again (Dock, `open -a Rasto`, a launcher) focuses the running one.
-if (!app.requestSingleInstanceLock()) {
+/**
+ * Rasto launched again while it runs (Dock, `open -a Rasto`, a launcher, or `rasto start`): a plain launch brings it
+ * forward; `rasto start` sends --hidden --remote [--no-hud] [--show], which turn on what they name without showing it.
+ */
+function secondLaunch(args: string[]): void {
+  const ours = ['--hidden', '--remote', '--no-hud', '--show'];
+  if (args.includes('--no-hud')) sessionNoHud = true;
+  if (args.includes('--remote') && !sessionRemote) {
+    sessionRemote = true;
+    // Before ready, whenReady applies it.
+    if (settings) void applyRemoteControl();
+  }
+  if (args.includes('--show') || !args.some((arg) => ours.includes(arg))) showMain();
+}
+
+// One Rasto at a time: launching it again hands its arguments to the running one (secondLaunch) and quits. The lock
+// lives in the user-data folder, so a RASTO_USER_DATA instance is separate.
+if (!app.requestSingleInstanceLock({ argv: process.argv })) {
   app.quit();
 } else {
-  app.on('second-instance', bringToFront);
+  // additionalData carries our argv as given; Chromium may rewrite the argv it passes.
+  app.on('second-instance', (_event, argv, _cwd, data) => {
+    const sent = (data as { argv?: unknown } | null)?.argv;
+    secondLaunch(Array.isArray(sent) ? sent.map(String) : argv);
+  });
+
+  // Hidden, quitting while recording (rasto stop --force, the OS logging out): stop and save first, no dialog.
+  app.on('before-quit', (event) => {
+    if (quitting || !hidden || !(recordingInProgress() || saving > 0)) return;
+    event.preventDefault();
+    void quitAfterSaving();
+  });
 
   app.whenReady().then(async () => {
+    // macOS: hidden means no Dock icon either, until `rasto show`.
+    if (hidden && process.platform === 'darwin') app.dock?.hide();
     settings = await loadSettings();
     // Writes the file under the new app name on first run, so settings migrated from test-recorder stick.
     await saveSettings(settings);
@@ -1138,7 +1494,7 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     await applyRemoteControl();
     // macOS: clicking the Dock icon or `open -a Rasto` while it runs.
-    app.on('activate', bringToFront);
+    app.on('activate', showMain);
   });
 }
 

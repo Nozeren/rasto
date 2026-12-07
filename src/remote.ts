@@ -2,9 +2,10 @@
  * Remote control: a small HTTP API on 127.0.0.1 so a script or an agent can do what the UI and the hotkeys do: list the
  * windows, start a recording from a feature file, move between steps, add notes, close cases and read the state.
  *
- * Off unless ⚙ Settings → "Allow remote control" is on. While it runs, its port and a random token are written to
- * remote.json in the user-data folder, readable only by the user; every request must send the token. bin/rasto-remote.js
- * (CLI) and bin/rasto-mcp.js (MCP server) read that file.
+ * Off unless ⚙ Settings → "Allow remote control" is on, or Rasto was started with --remote (`rasto start`, and every
+ * CLI command or MCP tool that starts it: on for that session only). While it runs, its port and a random token are
+ * written to remote.json in the user-data folder, readable only by the user; every request must send the token.
+ * bin/rasto.js (CLI) and bin/rasto-mcp.js (MCP server) read that file.
  */
 import { app } from 'electron';
 import { randomBytes, timingSafeEqual } from 'crypto';
@@ -45,6 +46,30 @@ export interface RemoteHandlers {
   recordings(limit?: number, filter?: string): Promise<unknown>;
   /** POST /evidence { recording?, case? } */
   evidence(body: Record<string, unknown>): Promise<unknown>;
+  /** GET /ping: answered without the page: pid, version, hidden, visible, recording… */
+  ping(): Promise<unknown>;
+  /** POST /show: shows the window (ends hidden mode) */
+  show(): Promise<unknown>;
+  /** POST /quit { force? }: quits; refused while recording unless force (stop, save, quit) */
+  quit(body: Record<string, unknown>): Promise<unknown>;
+  /** POST /config { key?, value? }: lists, reads or sets a setting of the allow-list (bin/config-keys.js) */
+  config(body: Record<string, unknown>): Promise<unknown>;
+  /** POST /config/test { service: testrail | rumo } */
+  configTest(body: Record<string, unknown>): Promise<unknown>;
+  /** GET /doctor */
+  doctor(): Promise<unknown>;
+  /** GET /unsaved: recordings that did not finish saving (a crash, a failed save) */
+  unsaved(): Promise<unknown>;
+  /** POST /unsaved/save { id } */
+  unsavedSave(id: string): Promise<unknown>;
+  /** POST /unsaved/discard { id } */
+  unsavedDiscard(id: string): Promise<unknown>;
+  /** POST /retry-save: the Done screen's "Try again" after a failed save */
+  retrySave(): Promise<unknown>;
+  /** POST /post/testrail { run }: the recording just saved, to a TestRail run */
+  postTestRail(body: Record<string, unknown>): Promise<unknown>;
+  /** POST /post/rumo { recording? }: a recording (default: the one just saved) to Rumo */
+  postRumo(body: Record<string, unknown>): Promise<unknown>;
 }
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -105,6 +130,18 @@ async function route(request: http.IncomingMessage, handlers: RemoteHandlers): P
     return [200, await handlers.recordings(limit ? Number(limit) : undefined, query('filter'))];
   }
   if (key === 'POST /evidence') return [200, await handlers.evidence(await readBody(request))];
+  if (key === 'GET /ping') return [200, await handlers.ping()];
+  if (key === 'POST /show') return [200, await handlers.show()];
+  if (key === 'POST /quit') return [200, await handlers.quit(await readBody(request))];
+  if (key === 'POST /config') return [200, await handlers.config(await readBody(request))];
+  if (key === 'POST /config/test') return [200, await handlers.configTest(await readBody(request))];
+  if (key === 'GET /doctor') return [200, await handlers.doctor()];
+  if (key === 'GET /unsaved') return [200, await handlers.unsaved()];
+  if (key === 'POST /unsaved/save') return [200, await handlers.unsavedSave(String((await readBody(request)).id ?? ''))];
+  if (key === 'POST /unsaved/discard') return [200, await handlers.unsavedDiscard(String((await readBody(request)).id ?? ''))];
+  if (key === 'POST /retry-save') return [200, await handlers.retrySave()];
+  if (key === 'POST /post/testrail') return [200, await handlers.postTestRail(await readBody(request))];
+  if (key === 'POST /post/rumo') return [200, await handlers.postRumo(await readBody(request))];
   return [404, { ok: false, error: `Unknown request: ${key}` }];
 }
 

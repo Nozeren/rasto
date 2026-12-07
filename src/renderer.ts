@@ -172,6 +172,10 @@ let compressing = false;
 let stoppedEarly = '';
 /** Tries a failed save again, while the Done screen offers it. */
 let retrySave: (() => Promise<void>) | null = null;
+/** How the last save went, for the remote status: what the Done screen shows. */
+let lastSave: Record<string, unknown> | null = null;
+/** A remote recording asked for no HUD (rasto record --no-hud); reset by every start. */
+let remoteHud = true;
 let countdownUntil = 0;
 let countdownHandle: number | undefined;
 /** An API recording is running: no capture, the calls under each step are the evidence (see startApiRecording). */
@@ -192,7 +196,11 @@ sourceVideo.muted = true;
 // ---------------------------------------------------------------------------------------------------------------------
 // Helpers
 
+/** The last error the status line showed, for the remote status (nobody may be looking at the window). */
+let lastError: { text: string; at: string } | null = null;
+
 function setStatus(text: string, kind: 'info' | 'ok' | 'error' = 'info'): void {
+  if (kind === 'error' && text) lastError = { text, at: new Date().toISOString() };
   const status = $<HTMLDivElement>('status');
   status.textContent = text;
   status.dataset.kind = kind;
@@ -1504,6 +1512,8 @@ function recordingLost(reason: string): void {
 async function startApiRecording(): Promise<void> {
   if (!queue.length) return;
   stoppedEarly = '';
+  lastSave = null;
+  lastError = null;
   await saveOutput();
   browserConsole = undefined;
   browserNetwork = undefined;
@@ -1538,6 +1548,8 @@ async function startApiRecording(): Promise<void> {
 async function startRecording(): Promise<void> {
   if (!queue.length || !selectedSource) return;
   stoppedEarly = '';
+  lastSave = null;
+  lastError = null;
   lastRunApi = false;
   await saveOutput();
   if (!previewing()) await startPreview();
@@ -1568,10 +1580,12 @@ async function startRecording(): Promise<void> {
   setStatus('');
   $<HTMLSpanElement>('rec-timer').textContent = '00:00';
 
-  // Count down on the HUD first, so the video doesn't open with you switching to the browser.
-  const countdownMs = headless ? 0 : Math.max(0, settings?.preferences.countdownSec ?? 3) * 1000;
+  // Count down on the HUD first, so the video doesn't open with you switching to the browser. Without a HUD (--no-hud,
+  // an unattended run) there is nobody to count down for.
+  const hud = headless ? false : await window.recorder.hudOpen(remoteHud);
+  remoteHud = true;
+  const countdownMs = hud ? Math.max(0, settings?.preferences.countdownSec ?? 3) * 1000 : 0;
   countdownUntil = countdownMs ? Date.now() + countdownMs + 400 : 0;
-  if (!headless) await window.recorder.hudOpen();
   // The HUD page needs a moment to load before it can receive its first state.
   window.setTimeout(pushHud, 400);
   if (countdownUntil) {
@@ -1894,6 +1908,9 @@ function setDoneNotice(text: string): void {
 
 /** The Done screen once a recording is saved (or failed to): file, size, what else was saved. */
 async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): Promise<void> {
+  lastSave = result.ok
+    ? { ok: true, path: result.path, report: result.report ?? null, ...(result.api ? { api: true } : {}), ...(stoppedEarly ? { notice: stoppedEarly } : {}) }
+    : { ok: false, error: result.error, raw: result.raw || null, id: result.id ?? null, ...(result.api ? { api: true } : {}), retry: 'rasto retry-save (POST /retry-save)' };
   $<HTMLProgressElement>('progress').hidden = true;
   setDoneActions(true);
   $<HTMLButtonElement>('retry-save').hidden = true;
@@ -2079,6 +2096,8 @@ async function recoverUnsaved(u: UnsavedRecording): Promise<void> {
   lastSaveOk = false;
   void renderRumo();
   stoppedEarly = '';
+  lastSave = null;
+  lastError = null;
   setDoneNotice('');
   compressing = true;
   showView('done');
@@ -2607,6 +2626,9 @@ function remoteStatus(): Record<string, unknown> {
     card: currentCard()?.title ?? null,
     ...(apiRun ? { calls: { step: loggedCases[loggedCases.length - 1]?.steps.at(-1)?.exchanges?.length ?? 0, total: apiCallCount } } : {}),
     testrail: testrailOutcome,
+    // What the Done screen and the status line would show someone looking at the window.
+    lastSave,
+    error: lastError,
   };
 }
 
@@ -2644,7 +2666,9 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
   if (!previewing()) return { ok: false, error: `Could not capture "${source.name}"` };
 
   await queueForRemote(feature, args);
+  remoteHud = args.hud !== false;
   await startRecording();
+  remoteHud = true;
   if (!activeCase) return { ok: false, error: `Could not start recording "${source.name}"` };
   return { ok: true, cases: queue.map((c) => c.label), ...(source.kind === 'tab' ? { tab: source.name } : { window: source.name }) };
 }
@@ -2653,9 +2677,11 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
 async function queueForRemote(feature: GherkinFeature, args: Record<string, unknown>): Promise<void> {
   useFeature(feature, String(args.source));
   const withBackground = settings?.preferences.includeBackground ?? true;
-  queue = feature.scenarios.flatMap((scenario, i) =>
-    (scenario.examples?.rows.length ? scenario.examples.rows : [null]).map((_, row) => buildCase(feature, i, row, withBackground)),
-  );
+  // Several features: cases loaded from TestRail (rasto record --testrail C101,C102 or R100), one feature each.
+  const features = Array.isArray(args.features) ? (args.features as GherkinFeature[]) : [feature];
+  queue = features.flatMap((f) => f.scenarios.flatMap((scenario, i) =>
+    (scenario.examples?.rows.length ? scenario.examples.rows : [null]).map((_, row) => buildCase(f, i, row, withBackground)),
+  ));
   renderQueue();
   // Starting saves what the ③ fields hold, so fill them: the current output, with the subject/config asked for.
   applyOutputPreview(await window.recorder.previewOutput());
@@ -2701,6 +2727,17 @@ async function answerRemote(request: RemoteRequest): Promise<unknown> {
     return apiRun && noted.ok ? { ...apiAnswer(), note: noted.note } : noted;
   }
   if (request.command === 'exchange') return addExchange(request.args);
+  if (request.command === 'retry-save') {
+    if (!retrySave || view !== 'done' || compressing) return { ok: false, error: 'Nothing to try again: the last save did not fail (see lastSave in the status, or rasto unsaved)' };
+    await retrySave();
+    return { ...remoteStatus(), ok: lastSave?.ok === true };
+  }
+  if (request.command === 'post-testrail') {
+    if (view === 'recording' || compressing) return { ok: false, error: 'Wait until the recording is saved' };
+    if (loggedCases.some((c) => c.guide)) return { ok: false, error: 'A guide has no results to post' };
+    await postToTestRail(String(request.args.run));
+    return { ok: testrailOutcome?.state === 'done', testrail: testrailOutcome };
+  }
 
   const action = String(request.args.action);
   if (!REMOTE_ACTIONS.includes(action)) return { ok: false, error: `Unknown action "${action}"; use ${REMOTE_ACTIONS.join(', ')}` };
@@ -3081,6 +3118,10 @@ window.recorder.onRemoteCommand(async (request) => {
 });
 
 window.recorder.onRecordingLost(recordingLost);
+// Changed by `rasto config` while Rasto runs: use the new values from now on.
+window.recorder.onSettingsChanged((changed) => {
+  settings = changed;
+});
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Tutorials: a script.json opened in ① Cases (Check, Render), and the progress line of a check or render, whether it

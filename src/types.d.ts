@@ -91,6 +91,7 @@ interface Preferences {
   showInput: boolean;
   labelCorner: 'left' | 'right';
   blurSensitive: boolean;
+  hud: boolean;
 }
 
 interface AppSettings {
@@ -350,7 +351,8 @@ interface RecorderApi {
   getTestRail(): Promise<TestRailInfo>;
   setTestRail(input: { url: string; user: string; apiKey?: string }): Promise<TestRailSaveResult>;
   testTestRail(): Promise<TestRailSaveResult>;
-  hudOpen(): Promise<void>;
+  /** Answers whether the HUD is shown (not with --no-hud, or when `wanted` is false). */
+  hudOpen(wanted?: boolean): Promise<boolean>;
   hudClose(): Promise<void>;
   hudState(state: HudState): void;
   hudAction(action: HudAction): void;
@@ -399,6 +401,8 @@ interface RecorderApi {
   screencastStart(tabId: string): Promise<{ ok: true } | Failure>;
   screencastStop(): Promise<void>;
   onRecordingLost(callback: (reason: string) => void): void;
+  /** Settings changed by `rasto config` while Rasto runs. */
+  onSettingsChanged(callback: (settings: AppSettings) => void): void;
   onFrame(callback: (frame: { data: string; viewport: { width: number; height: number } }) => void): void;
   onInput(callback: (event: InputEvent) => void): void;
   /** Where the sensitive fields of the recorded tab are: [x, y, width, height] in viewport CSS pixels. */
@@ -417,7 +421,7 @@ interface RecorderApi {
 /** A remote-control request from main (remote.ts): record, control or status. */
 interface RemoteRequest {
   id: number;
-  command: 'record' | 'control' | 'status' | 'note' | 'exchange';
+  command: 'record' | 'control' | 'status' | 'note' | 'exchange' | 'retry-save' | 'post-testrail';
   args: Record<string, unknown>;
 }
 

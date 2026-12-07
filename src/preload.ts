@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld('recorder', {
   listTabs: () => ipcRenderer.invoke('list-tabs'),
   screencastStart: (tabId: string) => ipcRenderer.invoke('screencast-start', tabId),
   screencastStop: () => ipcRenderer.invoke('screencast-stop'),
+  onSettingsChanged: (callback: (settings: unknown) => void) => {
+    ipcRenderer.on('settings-changed', (_event, settings) => callback(settings));
+  },
   onRecordingLost: (callback: (reason: string) => void) => {
     ipcRenderer.on('recording-lost', (_event, reason) => callback(reason));
   },
@@ -69,7 +72,7 @@ contextBridge.exposeInMainWorld('recorder', {
   getTestRail: () => ipcRenderer.invoke('get-testrail'),
   setTestRail: (input: unknown) => ipcRenderer.invoke('set-testrail', input),
   testTestRail: () => ipcRenderer.invoke('test-testrail'),
-  hudOpen: () => ipcRenderer.invoke('hud-open'),
+  hudOpen: (wanted?: boolean) => ipcRenderer.invoke('hud-open', wanted),
   hudClose: () => ipcRenderer.invoke('hud-close'),
   hudState: (state: unknown) => ipcRenderer.send('hud-state', state),
   hudAction: (action: string) => ipcRenderer.send('hud-action', action),

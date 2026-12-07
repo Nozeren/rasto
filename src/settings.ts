@@ -42,6 +42,8 @@ export interface Preferences {
   blurSensitive: boolean;
   /** The browser's --remote-debugging-port: console, network, and recording a headless browser's tab. */
   browserPort: number;
+  /** Show the HUD while recording a window or screen; off for unattended runs (`rasto config set recording.hud false`). */
+  hud: boolean;
 }
 
 export interface Settings {
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
     failureClipSec: 20,
     labelCorner: 'left',
     blurSensitive: true,
+    hud: true,
   },
   recent: { subjects: [], configs: [] },
   testrail: { url: '', user: '', apiKeyEncrypted: '' },
