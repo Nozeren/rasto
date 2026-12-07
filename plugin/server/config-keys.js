@@ -67,7 +67,8 @@ function parseValue(key, raw, home) {
   const spec = known(key);
   const text = typeof raw === 'string' ? raw.trim() : raw;
   const fail = (what) => {
-    throw new Error(`${key} must be ${what}, got ${JSON.stringify(raw)}`);
+    // A secret's value is never repeated (terminal scrollback, CI logs, the API answer).
+    throw new Error(spec.secret ? `${key} must be ${what}` : `${key} must be ${what}, got ${JSON.stringify(raw)}`);
   };
   switch (spec.type) {
     case 'bool':

@@ -189,10 +189,27 @@ export async function startRemote(handlers: RemoteHandlers): Promise<void> {
     created.listen(0, '127.0.0.1', resolve);
   });
   server = created;
-  const { port } = created.address() as { port: number };
+  await writeRemoteInfo();
+}
+
+async function writeRemoteInfo(): Promise<void> {
+  if (!server) return;
+  const { port } = server.address() as { port: number };
   await fs.writeFile(remoteInfoPath(), JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
   // The mode above only applies to a new file; a leftover one keeps its permissions otherwise.
   await fs.chmod(remoteInfoPath(), 0o600);
+}
+
+/** Serving, but remote.json is gone (removed by hand, or by an old client): writes it again. Safe to call any time. */
+export async function ensureRemoteInfo(): Promise<void> {
+  if (!server) return;
+  try {
+    const info = JSON.parse(await fs.readFile(remoteInfoPath(), 'utf-8')) as { token?: string; pid?: number };
+    if (info.token === token && info.pid === process.pid) return;
+  } catch {
+    // missing or unreadable
+  }
+  await writeRemoteInfo();
 }
 
 export async function stopRemote(): Promise<void> {

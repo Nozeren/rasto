@@ -39,8 +39,11 @@ function alive(pid) {
 }
 
 /**
- * remote.json ({ port, token, pid }), or null when Rasto isn't serving the remote control. One whose Rasto is gone (a
- * crash) is removed: its port may belong to another program by now, which must never get the token.
+ * remote.json ({ port, token, pid }), or null when Rasto isn't serving the remote control. Never trusted by itself: a
+ * Rasto that crashed leaves it, and its port may belong to another program by now, so running() sends the token only
+ * after the port proves it holds it (verify). Never deleted here either: a Rasto starting meanwhile may just have
+ * written it, and from another PID namespace (a container, a sandbox) a live Rasto's pid looks dead. Rasto removes a
+ * stale one when it starts. `pidAlive` is false when the pid looks gone.
  */
 function readConnection() {
   const file = path.join(userDataFolder(), 'remote.json');
@@ -51,11 +54,16 @@ function readConnection() {
     return null;
   }
   if (!connection || !connection.port || !connection.token) return null;
-  if (!Number.isInteger(connection.pid) || !alive(connection.pid)) {
-    fs.rmSync(file, { force: true });
-    return null;
-  }
-  return connection;
+  return { ...connection, pidAlive: Number.isInteger(connection.pid) && alive(connection.pid) };
+}
+
+/** The user-data folder, made private (0700) if this makes it: it holds settings, the log and captures in progress. */
+function ensurePrivateFolder() {
+  const folder = userDataFolder();
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // An existing folder is tightened too: it is Rasto's own (Electron makes it 0700 itself).
+  if (process.platform !== 'win32') fs.chmodSync(folder, 0o700);
+  return folder;
 }
 
 /**
@@ -236,13 +244,15 @@ const NOT_FOUND =
 
 /** Appends the app's output to rasto.log; started over when it gets big. */
 function openLog() {
-  fs.mkdirSync(userDataFolder(), { recursive: true });
+  ensurePrivateFolder();
   try {
     if (fs.statSync(logFile()).size > LOG_MAX_BYTES) fs.truncateSync(logFile(), 0);
   } catch {
     // no log yet
   }
-  const fd = fs.openSync(logFile(), 'a');
+  const fd = fs.openSync(logFile(), 'a', 0o600);
+  // The mode above only applies to a new file.
+  if (process.platform !== 'win32') fs.fchmodSync(fd, 0o600);
   fs.writeSync(fd, `\n--- ${new Date().toISOString()} rasto start (pid ${process.pid}) ---\n`);
   return fd;
 }
@@ -285,6 +295,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function start({ show = false, noHud = false, timeoutMs = START_TIMEOUT_MS } = {}) {
   const before = await running();
   if (before && !show && !noHud) return summary(before, false);
+  // Shown during a recording, the window would be in the video (or hide the HUD's place): after it.
+  if (before && show && before.info.recording) {
+    return { ...summary(before, false), ok: false, error: 'Rasto is recording: the window would be in the video. Show it after the recording ends (rasto show).' };
+  }
   // A Rasto without remote control (started from its icon) is running, not started by us.
   const holder = before ? null : lockHolder();
 
@@ -297,7 +311,7 @@ async function start({ show = false, noHud = false, timeoutMs = START_TIMEOUT_MS
   if (noHud) timeoutMs = Math.max(timeoutMs, 75_000);
   const child = launch(app, flags);
   let exited = null;
-  child.on('exit', (code, signal) => (exited = { code, signal }));
+  child.on('exit', (code, signal) => (exited = { code, signal, at: Date.now() }));
   child.on('error', (error) => (exited = { error }));
 
   const deadline = Date.now() + timeoutMs;
@@ -312,6 +326,10 @@ async function start({ show = false, noHud = false, timeoutMs = START_TIMEOUT_MS
     if (now && (!noHudRequest || noHudAnswer === 'allowed') && (!before || now.info.pid !== before.info.pid || (!show && !noHud) || flagsTaken(now.info, { show, noHud }))) {
       return summary(now, !before && now.info.pid !== holder);
     }
+    // Exit 0 is a hand-off to a running Rasto; one that still doesn't answer 10 s later didn't understand it.
+    if (exited && exited.code === 0 && holder && !now && Date.now() - exited.at > 10_000) {
+      throw new Error(`A running Rasto (pid ${holder}) did not turn on remote control: an older version? Quit it, or update it, and try again.`);
+    }
     if (exited && (exited.error || (exited.code !== 0 && exited.code !== null))) {
       const why = exited.error ? exited.error.message : `exit code ${exited.code}`;
       throw new Error(`Rasto (${app.where}) quit at start (${why}). From ${logFile()}:\n${logTail()}`);
@@ -320,7 +338,7 @@ async function start({ show = false, noHud = false, timeoutMs = START_TIMEOUT_MS
   throw new Error(`Rasto (${app.where}) did not answer within ${Math.round(timeoutMs / 1000)} s. From ${logFile()}:\n${logTail()}`);
 }
 
-const flagsTaken = (info, { show, noHud }) => (!show || info.visible) && (!noHud || info.noHud);
+const flagsTaken = (info, { show, noHud }) => (!show || !info.hidden) && (!noHud || info.noHud);
 
 function summary({ connection, info }, started) {
   return { ok: true, started, pid: info.pid, port: connection.port, version: info.version, hidden: info.hidden, visible: info.visible, noHud: info.noHud, userData: userDataFolder(), log: logFile() };
@@ -358,4 +376,4 @@ async function waitGone(pid, timeoutMs) {
   return false;
 }
 
-module.exports = { userDataFolder, logFile, readConnection, call, running, lockHolder, findApp, installedApp, start, ensure, waitGone, NOT_FOUND };
+module.exports = { userDataFolder, ensurePrivateFolder, logFile, readConnection, call, running, lockHolder, findApp, installedApp, start, ensure, waitGone, NOT_FOUND };

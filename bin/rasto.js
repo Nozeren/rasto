@@ -272,8 +272,9 @@ function readSettingsFile() {
   }
 }
 
-function readStdin() {
-  if (process.stdin.isTTY) process.stderr.write('Type the secret, then Enter and Ctrl+D: ');
+function readStdin(secret = false) {
+  if (process.stdin.isTTY && secret) return readHidden();
+  if (process.stdin.isTTY) process.stderr.write('Type it, then Enter and Ctrl+D: ');
   return new Promise((resolve, reject) => {
     let data = '';
     process.stdin.setEncoding('utf-8');
@@ -300,7 +301,7 @@ async function config(args) {
     const fromEnv = option(rest, 'from-env');
     if (configKeys.isSecret(key)) {
       if (fromEnv) value = process.env[fromEnv];
-      else if (rest[0] === '-') value = await readStdin();
+      else if (rest[0] === '-') value = await readStdin(true);
       else return { ok: false, error: `${key} is a secret: give it on stdin (${NAME} config set ${key} -) or from an environment variable (--from-env VAR), never as an argument (shell history)` };
       if (value === undefined) return { ok: false, error: `The environment variable ${fromEnv} is not set` };
     } else {
@@ -311,9 +312,12 @@ async function config(args) {
   }
 
   const now = await launcher.running();
-  // Lowering privacy needs the dialog of a running Rasto: never written to settings.json from here.
+  // Lowering privacy needs the dialog of a running Rasto: never written to settings.json from here. A Rasto running
+  // without remote control (opened from its icon) would write its own copy over the file: it is asked to turn remote
+  // control on and change it itself. Settings from test-recorder not carried over yet: Rasto does that as it starts.
   const lowering = sub === 'set' && configKeys.LOWERS[key] && configKeys.LOWERS[key].when === value;
-  if (now || (sub === 'set' && (configKeys.isSecret(key) || lowering))) {
+  const throughApp = sub === 'set' && (configKeys.isSecret(key) || lowering || launcher.lockHolder() || legacySettingsWaiting());
+  if (now || throughApp) {
     if (lowering) confirmHint(`${key} ${value}: ${configKeys.LOWERS[key].what}`);
     const body = sub === 'set' ? { key, value } : key ? { key } : {};
     return { ...(await rasto.config(body)), ...(now ? {} : { started: true }) };
@@ -322,13 +326,52 @@ async function config(args) {
   const stored = readSettingsFile();
   if (sub === 'set') {
     const cleared = configKeys.setValue(stored, key, value);
-    fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-    fs.writeFileSync(settingsFile(), JSON.stringify(stored, null, 2));
+    launcher.ensurePrivateFolder();
+    fs.writeFileSync(settingsFile(), JSON.stringify(stored, null, 2), { mode: 0o600 });
+    if (process.platform !== 'win32') fs.chmodSync(settingsFile(), 0o600);
     const note = cleared.length ? { cleared, note: `${cleared.join(', ')} cleared: it was given for the old value. Give it again: ${NAME} config set ${cleared[0]} -` } : {};
     return { ok: true, key, value: configKeys.getValue(stored, key), ...note, running: false, file: settingsFile() };
   }
   if (key) return { ok: true, key, value: configKeys.getValue(stored, key), running: false };
   return { ok: true, settings: configKeys.listValues(stored), running: false, file: settingsFile() };
+}
+
+/** A secret typed at a terminal: not echoed (the screen may be being recorded), ends at Enter. */
+function readHidden() {
+  process.stderr.write('Type the secret (not shown), then Enter: ');
+  return new Promise((resolve, reject) => {
+    let data = '';
+    const done = (error) => {
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+      process.stdin.removeListener('data', onData);
+      process.stderr.write('\n');
+      if (error) reject(error);
+      else resolve(data);
+    };
+    const onData = (chunk) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n' || char === '\u0004') return done();
+        if (char === '\u0003') return done(new Error('Cancelled'));
+        if (char === '\u007f' || char === '\b') data = data.slice(0, -1);
+        else if (char >= ' ') data += char;
+      }
+    };
+    process.stdin.setEncoding('utf-8');
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on('data', onData);
+  });
+}
+
+/** Settings from test-recorder that Rasto carries over on its first start (when it has no settings.json yet). */
+function legacySettingsWaiting() {
+  if (fs.existsSync(settingsFile())) return false;
+  const home = os.homedir();
+  const appData = process.platform === 'darwin' ? path.join(home, 'Library', 'Application Support')
+    : process.platform === 'win32' ? process.env.APPDATA || path.join(home, 'AppData', 'Roaming')
+      : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  return !process.env.RASTO_USER_DATA && fs.existsSync(path.join(appData, 'test-recorder', 'settings.json'));
 }
 
 // ---------- doctor ----------

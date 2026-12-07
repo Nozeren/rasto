@@ -16,7 +16,7 @@ import { writeReport } from './htmlreport';
 import { Feature, hasGherkinStructure, parseGherkin } from './gherkin';
 import { parseGuide } from './guide';
 import { baseName, guideToken, isGuideRun, listHistory, NetworkSummary, nextSeq, outputFolder, readHarRequests, RecordingMeta, writeChapters, writeStepLog } from './output';
-import { remoteInfoPath, removeStaleRemoteInfo, startRemote, stopRemote } from './remote';
+import { remoteInfoPath, removeStaleRemoteInfo, ensureRemoteInfo, startRemote, stopRemote } from './remote';
 import { ffmpegPath } from './compress';
 import { dialogText, suspiciousWindowText } from './dialogtext';
 import { postRun, SavedRecording } from './report';
@@ -489,6 +489,8 @@ let unsavedRequests: { id: string; requests: RawRequest[] | null } | null = null
 
 /** Saves under way (a video being compressed, an API recording being written): quitting waits for them. */
 let saving = 0;
+/** Captures being saved right now: not "unsaved", and nothing else may save or delete them meanwhile. */
+const savingIds = new Set<string>();
 
 async function whileSaving<T>(work: () => Promise<T>): Promise<T> {
   saving += 1;
@@ -506,7 +508,8 @@ ipcMain.handle('save-recording', async (_event, meta: RecordingMeta) => whileSav
   if (!capture) return { ok: false, error: 'Nothing was recorded', raw: '' };
   const requests = capturedRequests;
   capturedRequests = null;
-  const result = await saveRecording(capture.webm, meta, settings.output, requests);
+  savingIds.add(capture.id);
+  const result = await saveRecording(capture.webm, meta, settings.output, requests).finally(() => savingIds.delete(capture.id));
   // Saved: the capture and its crash copy of the step log go. Not saved: both stay, offered again on the next start.
   if ((result as { ok: boolean }).ok) {
     await discardUnsaved(capture.id);
@@ -517,7 +520,7 @@ ipcMain.handle('save-recording', async (_event, meta: RecordingMeta) => whileSav
 }));
 
 async function unsavedList() {
-  return (await listUnsaved()).map((u) => ({
+  return (await listUnsaved()).filter((u) => !savingIds.has(u.id)).map((u) => ({
     id: u.id,
     bytes: u.bytes,
     startedAt: u.meta.startedAt,
@@ -531,10 +534,12 @@ ipcMain.handle('unsaved-list', async () => unsavedList());
 
 /** Saves a capture left by a crash (or a failed save), where it was going, with the step log as last written. */
 async function unsavedSave(id: string): Promise<unknown> {
+  if (savingIds.has(id)) return { ok: false, error: 'That recording is being saved right now', raw: '' };
   const found = (await listUnsaved()).find((u) => u.id === id);
   if (!found) return { ok: false, error: 'That recording is gone', raw: '' };
   const requests = unsavedRequests?.id === id ? unsavedRequests.requests : null;
-  const result = await saveRecording(found.webm, found.meta, found.output, requests);
+  savingIds.add(id);
+  const result = await saveRecording(found.webm, found.meta, found.output, requests).finally(() => savingIds.delete(id));
   if ((result as { ok: boolean }).ok) {
     await discardUnsaved(id);
     return result;
@@ -544,7 +549,7 @@ async function unsavedSave(id: string): Promise<unknown> {
 
 ipcMain.handle('unsaved-save', async (_event, id: string) => whileSaving(() => unsavedSave(id)));
 
-ipcMain.handle('unsaved-discard', async (_event, id: string) => discardUnsaved(id));
+ipcMain.handle('unsaved-discard', async (_event, id: string) => (savingIds.has(id) ? undefined : discardUnsaved(id)));
 
 ipcMain.handle('testrail-post', async (_event, run: string) => {
   const runId = parseRunId(run);
@@ -1129,6 +1134,8 @@ async function busy(): Promise<boolean> {
  * counts as done: between the stop and the save the page makes a few calls, each of which keeps it "busy".
  */
 let quitting = false;
+/** Set just before quitAfterSaving's own app.quit(): every other quit meanwhile (a second SIGTERM, Cmd+Q) waits. */
+let finalQuit = false;
 async function quitAfterSaving(): Promise<void> {
   if (quitting) return;
   quitting = true;
@@ -1141,6 +1148,7 @@ async function quitAfterSaving(): Promise<void> {
     else if (!quietSince) quietSince = Date.now();
     else if (Date.now() - quietSince >= 1000) break;
   }
+  finalQuit = true;
   app.quit();
 }
 
@@ -1157,8 +1165,10 @@ async function remoteQuit(body: Record<string, unknown>): Promise<unknown> {
         : 'Rasto is saving a recording: wait for it, or rasto stop --force to quit once it is saved',
     };
   }
+  // busy() also counts results being posted to TestRail, which quitAfterSaving waits for.
+  const savingFirst = await busy();
   setTimeout(() => void quitAfterSaving(), 50);
-  return { ok: true, quitting: true, pid: process.pid, savingFirst: recording || saving > 0 };
+  return { ok: true, quitting: true, pid: process.pid, savingFirst };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1398,6 +1408,7 @@ function applyRemoteControl(): Promise<void> {
           return whileSaving(() => unsavedSave(id));
         },
         unsavedDiscard: async (id) => {
+          if (savingIds.has(id)) return { ok: false, error: 'That recording is being saved right now' };
           if (!(await listUnsaved()).some((u) => u.id === id)) return { ok: false, error: `No unsaved recording ${id}` };
           await discardUnsaved(id);
           return { ok: true, discarded: id };
@@ -1564,10 +1575,15 @@ function bringToFront(): void {
 function secondLaunch(args: string[]): void {
   const ours = ['--hidden', '--remote', '--no-hud', '--show'];
   if (args.includes('--no-hud')) void app.whenReady().then(() => allowNoHud(args));
-  if (args.includes('--remote') && !sessionRemote) {
+  if (args.includes('--remote')) {
     sessionRemote = true;
-    // Before ready, whenReady applies it.
-    if (settings) void applyRemoteControl();
+    // Before ready, whenReady applies it. Already serving: remote.json may have been removed meanwhile (by hand, an
+    // old client), so it is written again.
+    if (settings) {
+      void applyRemoteControl()
+        .then(() => ensureRemoteInfo())
+        .catch((error: Error) => console.error(`[remote] remote.json: ${error.message}`));
+    }
   }
   if (args.includes('--show') || !args.some((arg) => ours.includes(arg))) showMain();
 }
@@ -1585,7 +1601,13 @@ if (!app.requestSingleInstanceLock({ argv: process.argv })) {
 
   // Hidden, quitting while recording (rasto stop --force, the OS logging out): stop and save first, no dialog.
   app.on('before-quit', (event) => {
-    if (quitting || !hidden || !(recordingInProgress() || saving > 0)) return;
+    if (finalQuit) return;
+    // Already saving before quitting: any other quit (a second SIGTERM, Cmd+Q) waits for it.
+    if (quitting) {
+      event.preventDefault();
+      return;
+    }
+    if (!hidden || !(recordingInProgress() || saving > 0)) return;
     event.preventDefault();
     void quitAfterSaving();
   });

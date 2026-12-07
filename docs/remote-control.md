@@ -29,7 +29,8 @@ rasto doctor                                              # checks everything, s
 
 (`npm link` in the checkout works too.) `rasto-remote` is the old name of the same command and keeps working; there
 `stop` still stops the recording. Every command prints Rasto's JSON answer and exits with 1 when it says
-`"ok": false`; `rasto help` prints the usage.
+`"ok": false`; `rasto help` prints the usage. One change for scripts: `rasto status` (and `rasto-remote status`) used
+to exit 1 when Rasto wasn't running; now it exits 0 with `"running": false`. Check that field instead.
 
 ## Rasto starts by itself
 
@@ -51,9 +52,11 @@ rasto doctor          # app found; when running: ffmpeg, keychain, display, brow
 
 It finds the app in this order: `RASTO_APP` (the executable, `Rasto.app`, or a source checkout), the checkout the
 command belongs to when it is built (`npm run build`), then the installed app: an AppImage named `Rasto*.AppImage` in
-`~/Applications`, `~/apps` or `~/.local/bin` (Linux), `/Applications/Rasto.app` (macOS), `%LOCALAPPDATA%\Programs\Rasto`
+`~/Applications`, `~/apps`, `~/.local/bin`, `/opt/Rasto` or `/opt/rasto` (Linux), `/Applications/Rasto.app` (macOS), `%LOCALAPPDATA%\Programs\Rasto`
 (Windows). If Rasto already runs without remote control (started from its icon), `rasto start` turns the remote
-control on for that session and leaves its window as it is.
+control on for that session and leaves its window as it is. Settings changed with `rasto config set` then go through
+it too (a running Rasto would otherwise write its own copy over the file). The user-data folder, `rasto.log` and
+`settings.json` are private to you (0700 / 0600).
 
 **Hidden means hidden.** Started hidden, nothing shows the window by itself: the Done screen, errors and "Stop and
 save?" go to `rasto status` instead (`lastSave`: the saved file and report, or the error and how to retry; `error`:
@@ -69,7 +72,7 @@ rasto config set output.root ~/recordings     # works with Rasto stopped (edits 
 rasto config set browser.port 9333
 rasto config set testrail.url https://example.testrail.io
 rasto config set testrail.user me@example.com
-rasto config set testrail.key -               # a secret: typed on stdin (or --from-env VAR), never an argument
+rasto config set testrail.key -               # a secret: typed (not shown, Enter ends it), piped, or --from-env VAR
 rasto config test testrail                    # the "Test connection" button (also rumo)
 ```
 
