@@ -6,7 +6,7 @@
  * - Allow is disabled for its first ARM_MS and must be clicked with the mouse (main checks the time too);
  * - closing it, or no answer in time, cancels.
  */
-import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron';
 import path from 'path';
 
 export const ARM_MS = 1500;
@@ -57,7 +57,7 @@ export function confirmInWindow(what: string, who: string, timeoutMs: number): P
   return new Promise((resolve) => {
     const area = screen.getPrimaryDisplay().workArea;
     const width = 500;
-    const height = 260;
+    const height = 230;
     const window = new BrowserWindow({
       width,
       height,
@@ -70,7 +70,8 @@ export function confirmInWindow(what: string, who: string, timeoutMs: number): P
       alwaysOnTop: true,
       show: false,
       title: 'Rasto: allow lowering privacy?',
-      backgroundColor: '#1c1c1e',
+      // The page follows the theme (confirm.css --bg): the window's own colour matches, so it doesn't flash.
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#f5f5f7',
       webPreferences: {
         preload: path.join(__dirname, 'confirm-preload.js'),
         contextIsolation: true,
