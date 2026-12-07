@@ -4,9 +4,10 @@
  * `_step` (and `_paused` when it happened while paused, so it isn't in the video).
  *
  * Unless ⚙ Settings → "Keep secrets" is on, secrets are replaced with REDACTED: credential headers (Cookie,
- * Set-Cookie, Authorization, and any header whose name looks like a key, token or session), the user and password of
- * a URL, and, in URLs, form bodies and JSON bodies, any value whose name looks like a password, token, secret, API key
- * or session. A JSON body that doesn't parse (cut short, say) is masked by pattern rather than kept as it is.
+ * Set-Cookie, Authorization, and any header whose name has authorization, token, secret, session, cookie or api-key in
+ * it), the user and password of a URL, and, in URL queries and `#k=v` fragments, form and multipart bodies and JSON
+ * bodies, any value (or array of values) whose name looks like a password, token, secret, API key or session. A JSON
+ * body that doesn't parse (cut short, say) is masked by a scanner rather than kept as it is; a JWT body is masked whole.
  */
 import type { RawRequest } from './capture';
 import { formatTime, LoggedCase } from './output';
@@ -43,7 +44,19 @@ export function isSecretParam(name: string): boolean {
   return isSecretName(name) || name.toLowerCase() === 'code';
 }
 
-/** Absolute or relative (a redirect's Location often is). */
+/** Masks the secret-named pairs of a `k=v&…` text (a query, a fragment, a form body); null when nothing changed. */
+function redactPairs(text: string): string | null {
+  const params = new URLSearchParams(text);
+  let changed = false;
+  for (const name of [...new Set(params.keys())]) {
+    if (!isSecretParam(name)) continue;
+    params.set(name, REDACTED);
+    changed = true;
+  }
+  return changed ? params.toString() : null;
+}
+
+/** Absolute or relative (a redirect's Location often is). The query, a `#k=v&…` fragment (OAuth) and user:password. */
 export function redactUrl(url: string): string {
   try {
     const relative = !/^[a-z][a-z0-9+.-]*:/i.test(url);
@@ -59,6 +72,13 @@ export function redactUrl(url: string): string {
       parsed.searchParams.set(name, REDACTED);
       changed = true;
     }
+    if (parsed.hash.includes('=')) {
+      const hash = redactPairs(parsed.hash.slice(1));
+      if (hash !== null) {
+        parsed.hash = hash;
+        changed = true;
+      }
+    }
     if (!changed) return url;
     return relative ? `${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.toString();
   } catch {
@@ -69,27 +89,57 @@ export function redactUrl(url: string): string {
 /** Headers whose value is a URL that can carry secrets in its query. */
 const URL_HEADERS = new Set(['location', 'referer', 'content-location']);
 
+/** Every primitive in it masked, objects inside it redacted by their own names: the value of a secret-named key. */
+function maskAll(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(maskAll);
+  if (value && typeof value === 'object') return redactJson(value);
+  return REDACTED;
+}
+
 function redactJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactJson);
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, inner]) => [key, isSecretName(key) && (typeof inner !== 'object' || inner === null) ? REDACTED : redactJson(inner)]),
+      Object.entries(value).map(([key, inner]) => [key, isSecretName(key) ? maskAll(inner) : redactJson(inner)]),
     );
   }
   return value;
 }
 
-/** Redacts a text body by its type: form fields and JSON values with secret names. Other text is kept as is. */
+/** A body sent as text/plain (or untyped) that is really a form: `a=1&password=x`. */
+const FORM_LIKE = /^[\w.%[\]~-]+=[^&\s]*(?:&[\w.%[\]~-]+=[^&\s]*)*$/;
+
+/**
+ * multipart/form-data: the parts named like a secret are masked, binary parts (files) are kept as their size only.
+ * Without a boundary in the type, or when it isn't found, the text is returned as it is.
+ */
+function redactMultipart(text: string, mimeType: string): string {
+  const boundary = /boundary="?([^";]+)"?/i.exec(mimeType)?.[1];
+  if (!boundary || !text.includes(`--${boundary}`)) return text;
+  const parts = text.split(`--${boundary}`);
+  return parts.map((part, i) => {
+    if (i === 0 || part.startsWith('--')) return part;
+    const split = part.indexOf('\r\n\r\n') >= 0 ? part.indexOf('\r\n\r\n') + 4 : part.indexOf('\n\n') >= 0 ? part.indexOf('\n\n') + 2 : -1;
+    if (split < 0) return part;
+    const head = part.slice(0, split);
+    const end = part.endsWith('\r\n') ? part.length - 2 : part.endsWith('\n') ? part.length - 1 : part.length;
+    const content = part.slice(split, end);
+    const name = /name="([^"]*)"/i.exec(head)?.[1] ?? '';
+    if (isSecretParam(name)) return `${head}${REDACTED}${part.slice(end)}`;
+    if (/[\0�]/.test(content)) return `${head}[binary, ${Buffer.byteLength(content)} bytes]${part.slice(end)}`;
+    return part;
+  }).join(`--${boundary}`);
+}
+
+/**
+ * Redacts a text body by its type: form fields (also an untyped or text/plain body shaped like a form), multipart
+ * parts and JSON values with secret names; a JWT body whole. Other text is kept as is.
+ */
 export function redactBody(text: string, mimeType: string): string {
-  if (/x-www-form-urlencoded/i.test(mimeType)) {
-    const params = new URLSearchParams(text);
-    let changed = false;
-    for (const name of [...new Set(params.keys())]) {
-      if (!isSecretParam(name)) continue;
-      params.set(name, REDACTED);
-      changed = true;
-    }
-    return changed ? params.toString() : text;
+  if (/jwt/i.test(mimeType)) return REDACTED;
+  if (/multipart\/form-data/i.test(mimeType)) return redactMultipart(text, mimeType);
+  if (/x-www-form-urlencoded/i.test(mimeType) || ((!mimeType || /^text\/plain/i.test(mimeType)) && FORM_LIKE.test(text.trim()))) {
+    return redactPairs(text) ?? text;
   }
   if (/json/i.test(mimeType) || /^\s*[[{]/.test(text)) {
     try {
@@ -106,11 +156,21 @@ export function redactBody(text: string, mimeType: string): string {
   return text;
 }
 
+/** A key as JSON spells it, `\uXXXX` escapes decoded (so "password" is seen as "password"). */
+function decodeKey(raw: string): string {
+  return raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+const OBJECT = 0;
+const ARRAY = 1;
+/** An array under a secret-named key: everything in it is masked (objects inside it by their own names). */
+const MASKED_ARRAY = 2;
+
 /**
- * JSON that doesn't parse (cut short, or not quite JSON): every `"name": value` whose name looks secret has its value
- * (a string, or a bare value up to the next , } ] or space) replaced, so a broken body never goes out as it was. One
- * pass over the text, tracking strings and escapes, so a hostile body (unclosed quotes, endless escapes) stays linear.
- * A secret-named object or array is not masked whole: its own secret-named keys are.
+ * JSON that doesn't parse (cut short, or not quite JSON): every value under a key whose name looks secret is replaced
+ * (a string, a bare value, or each element of an array), so a broken body never goes out as it was. One pass over the
+ * text, tracking strings, escapes and nesting, so a hostile body (unclosed quotes, endless escapes) stays linear. A
+ * secret-named object is not masked whole: its own secret-named keys are.
  */
 export function redactJsonText(text: string): string {
   const n = text.length;
@@ -118,7 +178,9 @@ export function redactJsonText(text: string): string {
   let flushed = 0;
   let key: string | null = null;
   let mask = false;
+  const stack: number[] = [];
   let i = 0;
+  const masking = () => mask || stack[stack.length - 1] === MASKED_ARRAY;
   while (i < n) {
     const ch = text.charCodeAt(i);
     if (ch === 34 /* " */) {
@@ -130,14 +192,14 @@ export function redactJsonText(text: string): string {
         else j += 1;
       }
       const close = Math.min(n, j + 1);
-      if (mask) {
+      if (masking()) {
         out += `${text.slice(flushed, i)}"${REDACTED}"`;
         flushed = close;
         mask = false;
         key = null;
       } else {
         // A name is short; only its start is needed to tell (and a huge string costs nothing more).
-        key = text.slice(i + 1, Math.min(j, i + 1 + 256));
+        key = decodeKey(text.slice(i + 1, Math.min(j, i + 1 + 256)));
       }
       i = close;
       continue;
@@ -152,16 +214,26 @@ export function redactJsonText(text: string): string {
       i += 1;
       continue;
     }
-    if (mask) {
+    if (ch === 123 /* { */ || ch === 91 /* [ */) {
+      stack.push(ch === 123 ? OBJECT : masking() ? MASKED_ARRAY : ARRAY);
       mask = false;
-      if (ch === 123 /* { */ || ch === 91 /* [ */) {
-        i += 1;
-        continue;
-      }
+      key = null;
+      i += 1;
+      continue;
+    }
+    if (ch === 125 /* } */ || ch === 93 /* ] */ || ch === 44 /* , */) {
+      if (ch !== 44) stack.pop();
+      mask = false;
+      key = null;
+      i += 1;
+      continue;
+    }
+    if (masking()) {
       let j = i;
-      while (j < n && !',}] \t\n\r'.includes(text[j])) j += 1;
+      while (j < n && !',{}[] \t\n\r'.includes(text[j])) j += 1;
       out += `${text.slice(flushed, i)}"${REDACTED}"`;
       flushed = j;
+      mask = false;
       i = j;
       continue;
     }
@@ -171,13 +243,19 @@ export function redactJsonText(text: string): string {
   return out + text.slice(flushed);
 }
 
+/** A header that carries a credential: the fixed set, a secret-looking name, or a name with one of these words in it. */
+export function isSecretHeader(name: string): boolean {
+  const key = name.toLowerCase();
+  return SECRET_HEADERS.has(key) || isSecretName(key) || /authoriz|token|secret|session|cookie|api-?key/.test(key);
+}
+
 export function headerList(headers: Record<string, string>, keepSecrets: boolean): { name: string; value: string }[] {
   // The browser joins repeated headers (Set-Cookie) with newlines.
   return Object.entries(headers).flatMap(([name, value]) =>
     String(value).split('\n').map((line) => {
       const key = name.toLowerCase();
       if (keepSecrets) return { name, value: line };
-      if (SECRET_HEADERS.has(key) || isSecretName(key)) return { name, value: REDACTED };
+      if (isSecretHeader(key)) return { name, value: REDACTED };
       return { name, value: URL_HEADERS.has(key) ? redactUrl(line) : line };
     }),
   );

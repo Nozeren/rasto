@@ -106,6 +106,86 @@ check('JSON body: duplicate keys never keep a secret the parser dropped', () => 
   }
 });
 
+const ex = (request, response, extra = {}) => api.redactExchange(api.checkExchange({ request: { method: 'POST', url: 'http://h/', ...request }, response: response ?? { status: 200 }, ...extra }), false);
+
+check('arrays under a secret name are masked, in parsed and broken JSON', () => {
+  const body = '{"password":["P-SECRET"],"refresh_tokens":["T1-SECRET","T2-SECRET"],"api_keys":[{"id":1,"secret":"S-SECRET"}],"ids":[1,2],"secrets":[[3,"N-SECRET"],true]}';
+  const parsed = ex({ body, headers: { 'content-type': 'application/json' } }).request.body;
+  noSecret(parsed, 'parsed');
+  assert.match(parsed, /"ids":\[1,2\]/);
+  assert.match(parsed, /"id":1/);
+  const broken = har.redactJsonText(body.slice(0, -1) + ',"x":"cut');
+  noSecret(broken, 'broken');
+  assert.match(broken, /"ids":\[1,2\]/);
+  assert.match(broken, /"id":1/);
+});
+
+check('the scanner decodes \\u escapes in key names', () => {
+  const text = '{"\\u0070assword":"U-SECRET","pass\\u0077ord":{}, "b":';
+  noSecret(har.redactJsonText(text), 'escaped key');
+  noSecret(ex({ body: '{"\\u0070assword":"U-SECRET","password":{}}', headers: { 'content-type': 'application/json' } }).request.body, 'escaped duplicate');
+});
+
+check('headers: any name with authorization, token, secret, session, cookie or api-key in it', () => {
+  const out = har.headerList({ 'X-Authorization': 'Bearer A-SECRET', 'X-Forwarded-Authorization': 'B-SECRET', 'X-Tokenish': 'C-SECRET', 'X-Sessionid-Hint': 'D-SECRET', 'X-Cookie-Jar': 'E-SECRET', 'X-Api-Key-V2': 'F-SECRET', 'X-Request-Id': 'keep' }, false);
+  noSecret(JSON.stringify(out), 'headers');
+  assert.ok(out.some((h) => h.value === 'keep'));
+});
+
+check('URL fragments with tokens (OAuth implicit), also in a stored Location', () => {
+  noSecret(har.redactUrl('https://app.example/cb#access_token=A-SECRET&id_token=I-SECRET&state=ok'), 'url');
+  assert.match(har.redactUrl('https://app.example/cb#access_token=A-SECRET&state=ok'), /state=ok/);
+  assert.equal(har.redactUrl('https://app.example/docs#section-2'), 'https://app.example/docs#section-2');
+  const stored = ex({ method: 'GET', url: 'http://h/auth' }, { status: 302, headers: { Location: 'https://app.example/cb#access_token=L-SECRET&state=1' } });
+  noSecret(JSON.stringify(stored.response.headers), 'location');
+});
+
+check('multipart: secret-named parts masked, binary parts kept as their size', () => {
+  const b = 'XyZ';
+  const body = [`--${b}`, 'Content-Disposition: form-data; name="user"', '', 'bob', `--${b}`, 'Content-Disposition: form-data; name="password"', '', 'M-SECRET', `--${b}`, 'Content-Disposition: form-data; name="file"; filename="a.bin"', 'Content-Type: application/octet-stream', '', 'ab\u0000\u0001cd', `--${b}--`, ''].join('\r\n');
+  const out = ex({ body, headers: { 'content-type': `multipart/form-data; boundary=${b}` } }).request.body;
+  noSecret(out, 'multipart');
+  assert.match(out, /bob/);
+  assert.match(out, /\[binary, 6 bytes\]/);
+  assert.ok(!out.includes('\u0000'));
+});
+
+check('a form body sent untyped or as text/plain; a JWT body', () => {
+  noSecret(ex({ body: 'user=bob&password=F-SECRET' }).request.body, 'untyped form');
+  noSecret(ex({ body: 'user=bob&password=F-SECRET', headers: { 'content-type': 'text/plain;charset=UTF-8' } }).request.body, 'text/plain form');
+  assert.equal(ex({ body: 'just some words = fine' , headers: { 'content-type': 'text/plain' } }).request.body, 'just some words = fine');
+  assert.equal(ex({ body: 'eyJ.J-SECRET.sig', headers: { 'content-type': 'application/jwt' } }).request.body, R);
+});
+
+check('error text: a bare password= and quoted credential headers', () => {
+  const stored = ex({ method: 'GET', url: 'http://h/' }, null, { error: 'login failed for password=E-SECRET; sent Authorization: Bearer B-SECRET and x-api-key=K-SECRET (status=500)' });
+  noSecret(stored.error, 'error');
+  assert.match(stored.error, /status=500/);
+  for (const text of ['a'.repeat(5000), 'a='.repeat(3000), ('token' + 'a'.repeat(50)).repeat(100)]) {
+    const started = performance.now();
+    api.redactErrorText(text, false);
+    assert.ok(performance.now() - started < 100, 'error text redaction is slow');
+  }
+});
+
+check('/exchange keeps the first 100 headers with a note; /request still refuses more', () => {
+  const many = Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`x-h${i}`, 'v']));
+  const e = api.checkExchange({ request: { method: 'GET', url: 'http://h/', headers: many }, response: { status: 200, headers: many } });
+  assert.equal(e.request.headers.length, 101);
+  assert.match(e.request.headers[100].value, /30 more/);
+  assert.throws(() => api.checkRequest({ method: 'GET', url: 'http://h/', headers: many }));
+});
+
+check('expect: a status or a list; failed means "not what was expected"', () => {
+  assert.deepEqual(api.checkRequest({ method: 'GET', url: 'http://h/', expect: 404 }).expect, [404]);
+  assert.deepEqual(api.checkRequest({ method: 'GET', url: 'http://h/', expect: [200, 204] }).expect, [200, 204]);
+  assert.throws(() => api.checkRequest({ method: 'GET', url: 'http://h/', expect: 'x' }));
+  assert.equal(api.failedExchange({ status: 404, expect: [404] }), false);
+  assert.equal(api.failedExchange({ status: 200, expect: [404] }), true);
+  assert.equal(api.failedExchange({ status: 404 }), true);
+  assert.equal(api.failedExchange({ status: 0, expect: [404] }), true);
+});
+
 check('Keep secrets on: stored as it was (still capped)', () => {
   const stored = api.redactExchange(api.checkExchange({ request: { method: 'GET', url: 'http://h/x?token=KEPT' }, response: { status: 200, body: '{"password":"KEPT"}', headers: { 'content-type': 'application/json' } } }), true);
   assert.match(stored.request.url, /KEPT/);
