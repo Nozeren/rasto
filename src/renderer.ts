@@ -44,6 +44,8 @@ interface ActiveCase {
   title: string;
   /** A Markdown guide (guide.ts): numbered banner, ends with Done and a closing card, recorded on its own. */
   guide: boolean;
+  /** The Examples row in full ("user: Guest, payment: card"), so two rows that start alike can be told apart. */
+  detail?: string;
   steps: Step[];
 }
 
@@ -232,6 +234,17 @@ function formatDuration(ms: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** One date format everywhere: "7 Dec 2026, 14:03" (the report's). */
+function formatDay(date: Date): string {
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+function formatWhen(date: Date): string {
+  return `${formatDay(date)}, ${formatTime(date)}`;
+}
+
 function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
 }
@@ -282,6 +295,29 @@ function prettyAccelerator(accelerator: string): string {
   return accelerator.split('+').map((part) => symbols[part] ?? part).join('');
 }
 
+/** A hotkey as keycaps, one per key: [Ctrl] [Alt] [N]. */
+function keycaps(accelerator: string): HTMLElement[] {
+  const pretty = prettyAccelerator(accelerator);
+  const parts = IS_MAC ? [...pretty] : pretty.split('+');
+  return parts.filter(Boolean).map((part) => el('kbd', '', part));
+}
+
+/** A notice with its mark: the text, and after it anything to act on (a button). Hidden when there is no text. */
+function showNotice(id: string, text: string, ...actions: HTMLElement[]): void {
+  const notice = $<HTMLDivElement>(id);
+  notice.textContent = '';
+  if (text) notice.append(icon('warn'), el('span', '', text), ...actions);
+  notice.hidden = !text;
+}
+
+/** A plain button that does one thing. */
+function actionButton(label: string, onClick: () => void, className = ''): HTMLButtonElement {
+  const button = el('button', className, label);
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
 function acceleratorFromEvent(event: KeyboardEvent): string | null {
   const keyMap: Record<string, string> = {
     ArrowRight: 'Right', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowDown: 'Down',
@@ -323,8 +359,8 @@ function stepPosition(c: ActiveCase, index: number): { section: string; position
 const FLOW: View[] = ['cases', 'source', 'save'];
 
 function canLeave(from: View): string | null {
-  if (from === 'cases' && !queue.length && !currentCase()) return 'Load a case first.';
-  if (from === 'source' && !selectedSource) return 'Pick a window or screen to record.';
+  if (from === 'cases' && !queue.length && !currentCase()) return 'Load a case first: nothing is queued.';
+  if (from === 'source' && !selectedSource) return 'Pick what to record first.';
   return null;
 }
 
@@ -381,8 +417,13 @@ function showView(next: View): void {
 
   document.querySelector('.actionbar')?.classList.toggle('hidden', !FLOW.includes(next));
   $<HTMLButtonElement>('back').disabled = flowIndex <= 0;
-  $<HTMLButtonElement>('next').textContent =
-    next === 'save' ? '● Start recording' : next === 'cases' ? 'Next: what to record →' : 'Next: save to →';
+  $<HTMLSpanElement>('next-label').textContent =
+    next === 'save' ? 'Start recording' : next === 'cases' ? 'Next: what to record' : 'Next: save to';
+  // Starting a recording is the record colour, with the record mark; "next" is the blue of going on.
+  $<HTMLButtonElement>('next').classList.toggle('record', next === 'save');
+  updateNext();
+  // A recording that didn't finish saving is offered here at once, not only after a restart.
+  if (next === 'cases') void renderUnsaved();
 
   if (next === 'source') void enterSource();
   if (next === 'save') void enterSave();
@@ -394,6 +435,14 @@ function updateNavigation(): void {
   const locked = view === 'recording' || compressing;
   document.querySelectorAll<HTMLButtonElement>('.stepper-item').forEach((item) => (item.disabled = locked));
   $<HTMLButtonElement>('open-history').disabled = locked;
+}
+
+/** Next is off while there is nothing to go on with, and says what is missing. */
+function updateNext(): void {
+  const next = $<HTMLButtonElement>('next');
+  const missing = FLOW.includes(view) ? canLeave(view) : null;
+  next.disabled = !!missing;
+  next.title = missing ?? '';
 }
 
 function setCompressing(value: boolean): void {
@@ -461,6 +510,7 @@ function buildCase(feature: GherkinFeature, sIndex: number, rIndex: number, with
     row: row ? row[0] : null,
     title,
     guide,
+    ...(examples && row ? { detail: examples.headers.map((h, j) => `${h}: ${row[j] ?? ''}`).join(', ') } : {}),
     steps: numberParts([
       ...(withBackground ? feature.background.map((s) => fill(s, true)) : []),
       ...scenario.steps.map((s) => fill(s, false)),
@@ -478,6 +528,8 @@ function renderCaseCard(): void {
   $<HTMLDivElement>('cases-empty').hidden =
     !!loadedFeature || !$<HTMLDivElement>('run-box').hidden || !$<HTMLDivElement>('paste-box').hidden || !$<HTMLDivElement>('tutorial-card').hidden;
   card.hidden = !loadedFeature;
+  $<HTMLButtonElement>('toggle-paste').setAttribute('aria-expanded', String(!$<HTMLDivElement>('paste-box').hidden));
+  updateNext();
   if (!loadedFeature) return;
 
   const scenario = loadedFeature.scenarios[scenarioIndex];
@@ -502,8 +554,10 @@ function renderCaseCard(): void {
   const chips = $<HTMLDivElement>('row-chips');
   chips.innerHTML = '';
   examples?.rows.forEach((row, i) => {
-    const chip = el('button', `chip${i === rowIndex ? ' selected' : ''}`, row[0]);
+    // Every value of the row, so rows that start with the same value still differ.
+    const chip = el('button', `chip${i === rowIndex ? ' selected' : ''}`, row.join(' · '));
     chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(i === rowIndex));
     chip.title = examples.headers.map((h, j) => `${h}: ${row[j]}`).join('\n');
     chip.addEventListener('click', () => {
       rowIndex = i;
@@ -528,11 +582,20 @@ function renderCaseCard(): void {
   }
 }
 
-function useFeature(feature: GherkinFeature, source: string): void {
-  if (!feature.scenarios.length) {
-    setStatus(`${source}: no Scenario found.`, 'error');
-    return;
+/** Why this can't be recorded, or '': it needs at least one scenario, and steps in it. */
+function featureProblem(feature: GherkinFeature): string {
+  if (!feature.scenarios.length) return 'No Scenario found.';
+  if (!feature.scenarios.some((s) => s.steps.length)) return 'No steps found.';
+  return '';
+}
+
+function useFeature(feature: GherkinFeature, source: string): boolean {
+  const problem = featureProblem(feature);
+  if (problem) {
+    setStatus(`${source} can't be recorded: ${problem.replace(/\.$/, '').toLowerCase()}.`, 'error');
+    return false;
   }
+  showNotice('cases-notice', '');
   loadedFeature = feature;
   scenarioIndex = 0;
   rowIndex = 0;
@@ -540,6 +603,7 @@ function useFeature(feature: GherkinFeature, source: string): void {
   $<HTMLDivElement>('paste-box').hidden = true;
   renderCaseCard();
   setStatus(`${source} loaded.`, 'ok');
+  return true;
 }
 
 function renderRunTests(): void {
@@ -553,6 +617,7 @@ function renderRunTests(): void {
       const pill = el('span', 'pill', test.status);
       pill.dataset.status = test.status.toLowerCase();
       li.append(pill, el('b', '', test.caseId), el('span', 'title', test.title));
+      li.title = `Load ${test.caseId}`;
       activatable(li, () => void loadInput(test.caseId));
       list.appendChild(li);
     });
@@ -568,9 +633,19 @@ async function loadInput(input: string): Promise<void> {
   loadBtn.disabled = false;
 
   if (!result.ok) {
-    setStatus(`TestRail: ${result.error}`, 'error');
+    // Not set up is not an error of the person's: say what to do, here, with the way to do it.
+    const info = await window.recorder.getTestRail();
+    if (info.source === 'none') {
+      setStatus('');
+      showNotice('cases-notice', `TestRail isn't set up yet, so ${value} can't be loaded. Add its address and your API key in Settings, or start from a file or pasted steps.`,
+        actionButton('Open Settings', () => void openSettings('set-testrail')));
+    } else {
+      showNotice('cases-notice', '');
+      setStatus(`TestRail: ${result.error}`, 'error');
+    }
     return;
   }
+  showNotice('cases-notice', '');
   if (result.kind === 'run') {
     runTests = result.run.tests;
     loadedRunId = result.run.id;
@@ -593,26 +668,34 @@ function renderQueue(): void {
   $<HTMLSpanElement>('queue-count').textContent = String(queue.length);
   $<HTMLButtonElement>('clear-queue').disabled = !queue.length;
 
+  $<HTMLParagraphElement>('queue-hint').hidden = !queue.length;
+  updateNext();
   if (!queue.length) {
-    list.appendChild(el('li', 'empty', 'No cases yet'));
+    const empty = el('li', 'empty');
+    empty.append(el('b', '', 'Nothing queued yet'), 'Load a case, then press Add to queue. Queued cases are recorded one after another in the same video.');
+    list.appendChild(empty);
     return;
   }
   queue.forEach((c, i) => {
     const li = el('li');
     const who = el('div', 'who');
     who.append(el('b', '', c.label), el('div', '', c.title));
+    if (c.detail) who.append(el('div', 'row-detail', c.detail));
+    who.title = [c.title, c.detail].filter(Boolean).join('\n');
     const actions = el('span', 'actions');
-    const action = (label: string, title: string, disabled: boolean, onClick: () => void) => {
-      const b = el('button', '', label);
+    const action = (mark: string, title: string, disabled: boolean, onClick: () => void) => {
+      const b = el('button');
+      b.append(icon(mark));
       b.type = 'button';
       b.title = title;
+      b.setAttribute('aria-label', `${title}: ${c.label}`);
       b.disabled = disabled;
       b.addEventListener('click', onClick);
       actions.appendChild(b);
     };
-    action('↑', 'Move up', i === 0, () => moveQueued(i, -1));
-    action('↓', 'Move down', i === queue.length - 1, () => moveQueued(i, 1));
-    action('✕', 'Remove', false, () => {
+    action('up', 'Move up', i === 0, () => moveQueued(i, -1));
+    action('down', 'Move down', i === queue.length - 1, () => moveQueued(i, 1));
+    action('x', 'Remove', false, () => {
       queue.splice(i, 1);
       renderQueue();
     });
@@ -632,6 +715,8 @@ function moveQueued(index: number, delta: number): void {
 // ② What to record
 
 let allSources: CaptureSource[] = [];
+/** On Wayland: the person asked for the system's picker, so windows and screens may be listed. */
+let pickedFromSystem = false;
 
 async function enterSource(): Promise<void> {
   if (!allSources.length) await loadSources();
@@ -661,7 +746,10 @@ async function loadSources(): Promise<void> {
 
   try {
     // Tabs of the browser on the debugging port come first: they can be recorded even when it runs headless.
-    const [tabs, sources] = await Promise.all([window.recorder.listTabs(), window.recorder.listSources()]);
+    // On Wayland listing windows opens the system's picker, so that waits for its button ("Choose a window or screen…").
+    const wayland = await window.recorder.isWayland();
+    $<HTMLDivElement>('wayland-pick').hidden = !wayland;
+    const [tabs, sources] = await Promise.all([window.recorder.listTabs(), wayland && !pickedFromSystem ? [] : window.recorder.listSources()]);
     allSources = [...tabs, ...sources];
   } catch (error) {
     setStatus(`Could not list screens and windows: ${(error as Error).message}`, 'error');
@@ -674,19 +762,39 @@ function renderSources(): void {
   const filter = $<HTMLInputElement>('source-filter').value.trim().toLowerCase();
   const grid = $<HTMLDivElement>('sources');
   grid.innerHTML = '';
-  allSources
-    .filter((s) => !filter || s.name.toLowerCase().includes(filter))
+  const shown = allSources.filter((s) => !filter || s.name.toLowerCase().includes(filter));
+  // Nothing to pick: say why, and what makes something appear.
+  const empty = $<HTMLDivElement>('sources-empty');
+  empty.hidden = shown.length > 0;
+  if (!shown.length) {
+    const port = settings?.preferences.browserPort ?? 9222;
+    $<HTMLParagraphElement>('sources-empty-text').textContent = allSources.length
+      ? `Nothing matches "${filter}". Clear the filter, or record a tab of a browser started like this:`
+      : $<HTMLDivElement>('wayland-pick').hidden
+        ? 'No window, screen or browser tab was found. To record a browser tab, start the browser like this:'
+        : 'No browser tab was found. Choose a window or screen above, or start a browser like this to record its tabs:';
+    $<HTMLElement>('chrome-command').textContent = `google-chrome --remote-debugging-port=${port}`;
+  }
+  shown
     .forEach((source) => {
-      const card = el('button', `source${selectedSource?.id === source.id ? ' selected' : ''}`);
+      const selected = selectedSource?.id === source.id;
+      const card = el('button', `source${selected ? ' selected' : ''}`);
       card.type = 'button';
       card.title = source.name;
+      card.setAttribute('aria-pressed', String(selected));
       const img = el('img');
       img.src = source.thumbnail;
       img.alt = '';
-      card.append(img, el('span', 'kind', source.kind), el('span', 'name', source.name));
+      card.append(img, el('span', 'kind', { tab: 'Browser tab', window: 'Window', screen: 'Screen' }[source.kind]), el('span', 'name', source.name));
+      if (selected) {
+        const badge = el('span', 'selected-badge');
+        badge.append(icon('check'), 'Selected');
+        card.append(badge);
+      }
       card.addEventListener('click', () => {
         selectedSource = source;
         renderSources();
+        updateNext();
         void startPreview();
       });
       grid.appendChild(card);
@@ -912,7 +1020,7 @@ async function startPreview(): Promise<void> {
 function blurSummary(): string {
   if (!selectedSource) return '';
   if (selectedSource.kind !== 'tab') return 'Sensitive fields are not blurred in window and screen recordings. Use test data, or record a browser tab.';
-  if (!settings?.preferences.blurSensitive) return 'Blurring sensitive fields is off (⚙ Settings).';
+  if (!settings?.preferences.blurSensitive) return 'Blurring sensitive fields is off (Settings, Privacy).';
   return 'Blurs the sensitive fields Rasto recognises on this page, not inside embedded frames. Check the video before sharing it.';
 }
 
@@ -924,7 +1032,8 @@ async function enterSave(): Promise<void> {
   const cases = $<HTMLOListElement>('summary-cases');
   cases.innerHTML = '';
   queue.forEach((c) => cases.appendChild(el('li', '', `${c.label}: ${c.title}`)));
-  $<HTMLDivElement>('summary-source').textContent = selectedSource ? `${selectedSource.kind}: ${selectedSource.name}` : '—';
+  $<HTMLDivElement>('summary-source').textContent = selectedSource ? `${{ tab: 'Browser tab', window: 'Window', screen: 'Screen' }[selectedSource.kind]}: ${selectedSource.name}` : 'Nothing picked yet';
+  renderRunState();
   $<HTMLDivElement>('summary-blur').textContent = blurSummary();
 
   const keys = $<HTMLTableElement>('summary-keys');
@@ -937,11 +1046,25 @@ async function enterSave(): Promise<void> {
       if (guide && (action === 'fail' || action === 'blocked')) return;
       const tr = el('tr');
       const key = el('td');
-      key.appendChild(el('kbd', '', prettyAccelerator(hotkeys[action])));
+      key.append(...keycaps(hotkeys[action]));
       tr.append(key, el('td', '', guide && action === 'pass' ? 'Guide done' : HOTKEY_LABELS[action]));
       keys.appendChild(tr);
     });
   }
+}
+
+/** Says in words whether results will be posted to TestRail, and where. */
+function renderRunState(): void {
+  const run = $<HTMLInputElement>('out-run').value.trim();
+  const state = $<HTMLSpanElement>('out-run-state');
+  const guide = queue.some((c) => c.guide);
+  const id = /^R?\d+$/i.test(run) ? `R${run.replace(/^R/i, '')}` : run;
+  state.dataset.on = String(!!run && !guide);
+  state.textContent = guide
+    ? 'A guide has no result to post.'
+    : run
+      ? `On: each case's result is posted to TestRail run ${id} when the recording is saved, with its clip and logs.`
+      : 'Off: results are not posted to TestRail. Type a run (R100) to post them.';
 }
 
 function fillDatalist(id: string, values: string[]): void {
@@ -966,12 +1089,18 @@ function applyOutputPreview(preview: OutputPreview): void {
   const number = String(preview.seq).padStart(2, '0');
   const guide = queue.find((c) => c.guide);
   const preview_ = $<HTMLElement>('file-preview');
+  // The folder on its own line, so the file name (with the part the result fills in) is never cut off.
+  $<HTMLDivElement>('file-preview-folder').textContent = `${preview.folder}/`;
+  preview_.textContent = '';
+  $<HTMLDivElement>('file-preview-help').hidden = true;
   if (!guide) {
-    preview_.textContent = `${preview.folder}/${number}_${queue.map(caseToken).join('-') || '<cases>'}_<result>.mp4`;
+    const cases = queue.map(caseToken).join('-');
+    preview_.append(`${number}_`, cases || el('span', 'slot', 'cases'), '_', el('span', 'slot', 'result'), '.mp4');
+    $<HTMLDivElement>('file-preview-help').hidden = false;
     return;
   }
   // A guide's name comes from main (output.ts), so the preview is exactly the name the file will get.
-  void window.recorder.guideFileToken(guide.title).then((token) => (preview_.textContent = `${preview.folder}/${number}_${token}.mp4`));
+  void window.recorder.guideFileToken(guide.title).then((token) => (preview_.textContent = `${number}_${token}.mp4`));
 }
 
 async function saveOutput(): Promise<void> {
@@ -1168,7 +1297,7 @@ function drawStepCard(width: number, height: number, c: ActiveCase, index: numbe
   const pad = 12 * s;
   const margin = 16 * s;
   const small = Math.round(11 * s);
-  const big = Math.round(18 * s);
+  let big = Math.round(18 * s);
   const gap = 5 * s;
   const maxWidth = width * 0.46;
   const result = flash && Date.now() < flash.until && flash.result ? flash : null;
@@ -1191,16 +1320,21 @@ function drawStepCard(width: number, height: number, c: ActiveCase, index: numbe
   const extra = result ? result.trailer ?? '' : action;
   const fixed = labelWidth + (result ? badgeWidth : segmentsWidth) + positionWidth + 3 * 8 * s;
 
-  // Line 2: the step.
+  // Under it: the step, on two lines before anything is cut (a step is a sentence, not a title).
+  // A step too long for two lines is set a size smaller before it is cut.
+  const stepText = `${step.keyword} ${step.text}`.trim();
   ctx.font = `700 ${big}px ${BANNER_FONT}`;
-  const keywordWidth = ctx.measureText(`${step.keyword} `).width;
-  const fullTextWidth = ctx.measureText(step.text).width;
+  if (wrapText(stepText, maxWidth - 2 * pad - 2 * s, 3).length > 2) big = Math.round(15 * s);
+  ctx.font = `700 ${big}px ${BANNER_FONT}`;
+  const keywordWidth = step.keyword ? ctx.measureText(`${step.keyword} `).width : 0;
+  const stepLines = wrapText(stepText, maxWidth - 2 * pad - 2 * s, 2);
+  const fullTextWidth = Math.max(...stepLines.map((line) => ctx.measureText(line).width)) - keywordWidth;
   ctx.font = `400 ${small}px ${BANNER_FONT}`;
   const extraWidth = extra ? Math.min(ctx.measureText(extra).width + 10 * s + (result ? 0 : 14 * s), maxWidth) : 0;
 
   // A little slack: sized to exactly the text, rounding could make the text "not fit" and get cut.
   const cardWidth = Math.min(maxWidth, Math.ceil(Math.max(fixed + extraWidth, keywordWidth + fullTextWidth) + 2 * pad + 2 * s));
-  const cardHeight = 2 * pad + small * 1.3 + gap + big * 1.25;
+  const cardHeight = 2 * pad + small * 1.3 + gap + big * 1.25 * stepLines.length;
   const corner = cardCorner ?? settings?.preferences.labelCorner ?? 'left';
   const x0 = corner === 'left' ? margin : width - cardWidth - margin;
   const y0 = height - margin - cardHeight;
@@ -1210,6 +1344,10 @@ function drawStepCard(width: number, height: number, c: ActiveCase, index: numbe
   ctx.beginPath();
   ctx.roundRect(x0, y0, cardWidth, cardHeight, 10 * s);
   ctx.fill();
+  // A light edge, so the card stands out on a dark page as it does on a light one.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = Math.max(1, s);
+  ctx.stroke();
 
   const mid1 = y0 + pad + (small * 1.3) / 2;
   let x = x0 + pad;
@@ -1283,7 +1421,10 @@ function drawStepCard(width: number, height: number, c: ActiveCase, index: numbe
   ctx.fillText(step.keyword, x, mid2);
   x += keywordWidth;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(fitText(step.text, x0 + cardWidth - pad - x), x, mid2);
+  // The first line starts with the keyword, drawn above in its colour.
+  const firstLine = step.keyword ? stepLines[0].slice(step.keyword.length).trimStart() : stepLines[0];
+  ctx.fillText(firstLine, x, mid2);
+  if (stepLines[1]) ctx.fillText(stepLines[1], x0 + pad, mid2 + big * 1.25);
 }
 
 function drawFrame(): void {
@@ -1425,9 +1566,9 @@ function callRow(call: ApiCall, where = ''): HTMLLIElement {
   return li;
 }
 
-/** "expected 404 ✓" for a call made with `expect`, else ''. */
+/** "expected 404, as answered" / "expected 200, not what was answered" for a call made with `expect`, else ''. */
 function expectedNote(call: { expect?: number[] }, failed: boolean): string {
-  return call.expect?.length ? `expected ${call.expect.join(' or ')} ${failed ? '✗' : '✓'}` : '';
+  return call.expect?.length ? `expected ${call.expect.join(' or ')}, ${failed ? 'not what was answered' : 'as answered'}` : '';
 }
 
 /**
@@ -1529,6 +1670,7 @@ function pushHud(): void {
     canNext: stepIndex < activeCase.steps.length - 1,
     finishing,
     countdownUntil,
+    keys: settings ? Object.fromEntries((Object.keys(HOTKEY_LABELS) as HotkeyAction[]).map((a) => [a, prettyAccelerator(settings?.hotkeys[a] ?? '')])) as Record<HotkeyAction, string> : undefined,
   });
 }
 
@@ -2294,19 +2436,23 @@ async function renderUnsaved(): Promise<void> {
   box.hidden = !found.length;
   for (const u of found) {
     const row = el('div', 'unsaved-row');
-    const when = u.startedAt ? new Date(u.startedAt).toLocaleString() : 'unknown time';
-    row.append(el('div', 'text', `A recording didn't finish saving: ${u.cases.join(', ') || 'no cases'} · ${when} · ${formatDuration(u.durationMs)} · ${formatBytes(u.bytes)}`));
-    const save = el('button', 'primary', 'Save it');
-    save.type = 'button';
-    save.addEventListener('click', () => void recoverUnsaved(u));
-    const discard = el('button', '', 'Discard');
-    discard.type = 'button';
-    discard.addEventListener('click', async () => {
-      if (!window.confirm('Discard this recording? It cannot be recovered afterwards.')) return;
-      await window.recorder.unsavedDiscard(u.id);
-      await renderUnsaved();
+    const when = u.startedAt ? formatWhen(new Date(u.startedAt)) : 'unknown time';
+    const text = el('div', 'text');
+    text.append(el('b', '', "A recording didn't finish saving"), `${u.cases.join(', ') || 'No cases'} · ${when} · ${formatDuration(u.durationMs)} · ${formatBytes(u.bytes)}`);
+    const save = actionButton('Save it', () => void recoverUnsaved(u), 'strong');
+    // Discarding can't be undone, so it is asked for twice, in place: no system dialog.
+    const discard = actionButton('Discard', () => {
+      const sure = actionButton('Discard for good', async () => {
+        await window.recorder.unsavedDiscard(u.id);
+        await renderUnsaved();
+      }, 'outline-danger');
+      const keep = actionButton('Keep', () => void renderUnsaved());
+      text.lastChild?.replaceWith('Discard this recording? It cannot be recovered afterwards.');
+      save.remove();
+      discard.replaceWith(sure, keep);
+      keep.focus();
     });
-    row.append(save, discard);
+    row.append(icon('warn'), text, save, discard);
     box.appendChild(row);
   }
 }
@@ -2377,12 +2523,10 @@ let historyEntries: HistoryEntry[] = [];
 let selectedRun: HistoryEntry | null = null;
 let runMarks: { seconds: number; el: HTMLButtonElement }[] = [];
 
-const RESULT_LABEL: Record<string, string> = { pass: 'PASSED', fail: 'FAILED', blocked: 'BLOCKED', done: 'DONE', 'not recorded': 'NO RESULT' };
-
-function resultPill(result: string, text?: string): HTMLSpanElement {
-  const pill = el('span', 'pill', text ?? RESULT_LABEL[result] ?? result.toUpperCase());
-  pill.dataset.result = result;
-  return pill;
+/** A case's result as a state chip: a mark and a word, never the colour alone. */
+function resultPill(result: string): HTMLSpanElement {
+  const [state, mark, word] = DONE_CHIPS[result] ?? ['stopped', 'dash', 'No result'];
+  return stateChip(state, mark, word, true);
 }
 
 /** "01:23.4" → 83.4 */
@@ -2401,7 +2545,7 @@ async function openHistory(): Promise<void> {
   showView('history');
   setStatus('Reading recordings…');
   historyEntries = await window.recorder.historyList();
-  setStatus(`${historyEntries.length} recording(s) in ${settings?.output.root ?? 'the parent folder'}.`);
+  setStatus(`${plural(historyEntries.length, 'recording')} in ${settings?.output.root ?? 'the parent folder'}.`);
   renderHistoryList();
   if (selectedRun) {
     const again = historyEntries.find((e) => e.log === selectedRun?.log);
@@ -2419,7 +2563,10 @@ function renderHistoryList(): void {
   const shown = historyEntries.filter((e) => {
     const haystack = [e.subject, e.config, e.video, ...e.cases.map((c) => `${c.id} ${c.row ?? ''} ${c.title}`)].join(' ').toLowerCase();
     const kindOk = !kind || (kind === 'run' ? !e.kind : e.kind === kind);
-    const resultOk = !result || e.overall === result || e.cases.some((c) => c.result === result);
+    // "No result": the run's overall result, or any case that was not given one (older logs say 'not recorded').
+    const decided = ['pass', 'fail', 'blocked', 'done'];
+    const resultOk = !result || e.overall === result || e.cases.some((c) => c.result === result)
+      || (result === 'no-result' && e.kind !== 'tutorial' && e.cases.some((c) => !decided.includes(c.result)));
     return (!text || haystack.includes(text)) && kindOk && resultOk;
   });
   if (!shown.length) {
@@ -2433,30 +2580,57 @@ function renderHistoryList(): void {
   let lastDay = '';
   for (const entry of shown) {
     const date = entry.startedAt ? new Date(entry.startedAt) : null;
-    const day = date ? date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'Unknown date';
+    const day = date ? formatDay(date) : 'Unknown date';
     if (day !== lastDay) {
       list.appendChild(el('div', 'history-day', day));
       lastDay = day;
     }
     const card = el('button', `run${selectedRun?.log === entry.log ? ' selected' : ''}`);
     card.type = 'button';
+    card.setAttribute('aria-pressed', String(selectedRun?.log === entry.log));
+    // First how it went, in words; then which cases; then where and when. The file name is in the detail.
+    const outcome = entryOutcome(entry);
     const top = el('div', 'run-top');
-    top.append(
-      el('span', '', date ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''),
-      el('span', 'where', `${entry.subject} / ${entry.config}`),
-      el('span', '', `${entry.duration}${entry.kind === 'api' ? ` · ${plural(entry.network?.requests ?? 0, 'call')}` : entry.videoExists ? ` · ${formatBytes(entry.bytes)}` : ' · missing'}`),
-    );
+    if (entry.kind) top.append(stateChip(entry.kind === 'api' ? 'api' : 'kind', { api: 'api', guide: 'list', tutorial: 'film' }[entry.kind], { api: 'API', guide: 'Guide', tutorial: 'Tutorial' }[entry.kind], true));
+    if (outcome) top.append(stateChip(outcome.state, outcome.icon, outcome.text, true));
+    top.append(el('span', 'when', date ? formatTime(date) : ''));
     const cases = el('div', 'run-cases');
-    if (entry.kind === 'api') {
-      cases.append(resultPill('api', 'API'));
-      entry.cases.forEach((c) => cases.appendChild(resultPill(c.result, `${c.id}${c.row ? ` · ${c.row}` : ''}`)));
-    } else if (entry.kind === 'guide') cases.append(resultPill('guide', 'GUIDE'), resultPill(entry.overall), el('span', 'hint', entry.cases[0]?.title ?? ''));
-    else if (entry.kind === 'tutorial') cases.append(resultPill('tutorial', 'TUTORIAL'), el('span', 'hint', entry.cases[0]?.title ?? ''));
-    else entry.cases.forEach((c) => cases.appendChild(resultPill(c.result, `${c.id}${c.row ? ` · ${c.row}` : ''}`)));
-    card.append(top, el('div', 'run-file', recordingName(entry)), cases);
+    if (entry.kind === 'guide' || entry.kind === 'tutorial') cases.append(entry.cases[0]?.title ?? '');
+    else {
+      entry.cases.forEach((c, i) => cases.append(i ? ', ' : '', el('b', '', `${c.id}${c.row ? ` · ${c.row}` : ''}`)));
+      if (entry.cases.length === 1) cases.append(` ${entry.cases[0].title}`);
+    }
+    const size = entry.kind === 'api' ? plural(entry.network?.requests ?? 0, 'call') : entry.videoExists ? formatBytes(entry.bytes) : 'video missing';
+    const where = el('div', 'run-where', `${entry.subject} / ${entry.config} · ${entry.duration} · ${size}`);
+    card.append(top, cases, where);
+    card.setAttribute('aria-label', [
+      entry.kind ? { api: 'API recording', guide: 'Guide', tutorial: 'Tutorial' }[entry.kind] : 'Test run',
+      outcome?.text,
+      cases.textContent,
+      `${entry.subject} / ${entry.config}`,
+      date ? formatWhen(date) : '',
+      entry.duration,
+    ].filter(Boolean).join(', '));
     card.addEventListener('click', () => selectRun(entry));
     list.appendChild(card);
   }
+}
+
+/** How a recording went, in words and with the colours of the worst result: "1 failed, 1 passed", "Passed", "No result". */
+function entryOutcome(entry: HistoryEntry): { state: string; icon: string; text: string } | null {
+  if (entry.kind === 'tutorial') return null;
+  if (entry.kind === 'guide') return entry.overall === 'done' ? { state: 'pass', icon: 'check', text: 'Done' } : { state: 'stopped', icon: 'dash', text: 'Not finished' };
+  const count = (result: string) => entry.cases.filter((c) => c.result === result).length;
+  const [failed, blocked, passed] = [count('fail'), count('blocked'), count('pass')];
+  const none = entry.cases.length - failed - blocked - passed;
+  const one = entry.cases.length === 1;
+  const text = one
+    ? (failed ? 'Failed' : blocked ? 'Blocked' : passed ? 'Passed' : 'No result')
+    : [failed && `${failed} failed`, blocked && `${blocked} blocked`, passed && `${passed} passed`, none && `${none} without a result`].filter(Boolean).join(', ') || 'No result';
+  if (failed) return { state: 'fail', icon: 'x', text };
+  if (blocked) return { state: 'blocked', icon: 'blocked', text };
+  if (none) return { state: 'stopped', icon: 'dash', text };
+  return { state: 'pass', icon: 'check', text };
 }
 
 /** The file a History entry is known by: its video, or for an API recording (no video) its step log. */
@@ -2471,10 +2645,16 @@ function selectRun(entry: HistoryEntry): void {
   renderHistoryList();
   $<HTMLDivElement>('history-empty').hidden = true;
   $<HTMLDivElement>('history-run').hidden = false;
-  $<HTMLDivElement>('hr-where').textContent = `${entry.subject} / ${entry.config}${api ? ' · API recording' : ''}`;
+  const outcome = entryOutcome(entry);
+  const head = $<HTMLDivElement>('hr-outcome');
+  head.textContent = '';
+  const kindName = entry.kind ? { api: 'API recording', guide: 'Guide', tutorial: 'Tutorial' }[entry.kind] : '';
+  if (outcome) head.append(stateChip(outcome.state, outcome.icon, outcome.text));
+  if (kindName) head.append(stateChip(api ? 'api' : 'kind', { api: 'api', guide: 'list', tutorial: 'film' }[entry.kind as 'api'], kindName));
+  $<HTMLDivElement>('hr-where').textContent = `${entry.subject} / ${entry.config}`;
   $<HTMLDivElement>('hr-file').textContent = recordingName(entry);
-  const when = entry.startedAt ? new Date(entry.startedAt).toLocaleString() : '';
-  $<HTMLDivElement>('hr-meta').textContent = `${when} · ${entry.duration}${entry.videoExists ? ` · ${formatBytes(entry.bytes)}` : ''} · overall ${entry.overall}`;
+  const when = entry.startedAt ? formatWhen(new Date(entry.startedAt)) : '';
+  $<HTMLDivElement>('hr-meta').textContent = [when, entry.duration, entry.videoExists ? formatBytes(entry.bytes) : ''].filter(Boolean).join(' · ');
 
   const video = $<HTMLVideoElement>('hr-video');
   video.hidden = !entry.videoExists;
@@ -2484,9 +2664,10 @@ function selectRun(entry: HistoryEntry): void {
   else video.removeAttribute('src');
   $<HTMLButtonElement>('hr-show').disabled = !entry.videoExists && !api;
   $<HTMLButtonElement>('hr-report').disabled = !entry.videoExists && !api;
-  $<HTMLDivElement>('hr-steps-label').textContent = api ? 'Steps and their calls (headers and bodies in the report)' : 'Steps (click to jump)';
-  // A guide's steps come from its .md file, not from TestRail; a tutorial from its script.
-  $<HTMLButtonElement>('hr-load').hidden = entry.kind === 'guide' || entry.kind === 'tutorial';
+  $<HTMLDivElement>('hr-steps-label').textContent = api ? 'Steps and their calls (headers and bodies are in the report)' : 'Steps (click one to jump there)';
+  // A guide's steps come from its .md file, not from TestRail; a tutorial from its script; an API recording is
+  // started by its caller, not from this window.
+  $<HTMLButtonElement>('hr-load').hidden = !!entry.kind;
 
   renderEvidence(entry, null);
   renderClips(entry);
@@ -2510,7 +2691,11 @@ function plural(n: number, word: string): string {
 
 /** A small pill for the evidence row; `kind` colours it (error, warn, ok, muted). */
 function chip(text: string, kind: 'error' | 'warn' | 'ok' | 'muted' | 'note' | '' = ''): HTMLSpanElement {
-  const node = el('span', `chip${kind ? ` ${kind}` : ''}`, text);
+  const node = el('span', `chip${kind ? ` ${kind}` : ''}`);
+  // The mark says it without the colour.
+  const mark = { error: 'x', warn: 'warn', ok: 'check', note: 'note' }[kind as 'error'];
+  if (mark) node.append(icon(mark));
+  node.append(text);
   return node;
 }
 
@@ -2646,6 +2831,13 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
     byRow.set(row.key, [...(byRow.get(row.key) ?? []), request]);
   }
 
+  // The step a failed case was on when it was failed: its last one.
+  const failedAt = new Set(entry.cases.filter((c) => c.result === 'fail' && c.steps.length).map((c) => c.steps[c.steps.length - 1]));
+  const flag = () => {
+    const mark = el('span', 'flag');
+    mark.append(icon('x'), 'Failed here');
+    return mark;
+  };
   let lastCase: HistoryEntry['cases'][number] | null = null;
   for (const { c, step, key, seconds } of rows) {
     if (c !== lastCase) {
@@ -2657,19 +2849,21 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
     }
     if (entry.kind === 'api') {
       // No video to jump in: the step is a plain line, its calls listed under it.
-      const line = el('div', 'hr-step static');
+      const line = el('div', `hr-step static${failedAt.has(step) ? ' failed-here' : ''}`);
       line.append(el('span', 'at', step.at), el('span', 'pos', step.step), el('span', '', step.text));
+      if (failedAt.has(step)) line.append(flag());
       steps.appendChild(line);
     } else {
-      const row = el('button', 'hr-step');
+      const row = el('button', `hr-step${failedAt.has(step) ? ' failed-here' : ''}`);
       row.type = 'button';
       row.append(el('span', 'at', step.at), el('span', 'pos', step.step), el('span', '', step.text));
+      if (failedAt.has(step)) row.append(flag());
       row.addEventListener('click', () => jumpTo(entry, seconds));
       steps.appendChild(row);
       runMarks.push({ seconds, el: row });
     }
 
-    const extras = stepExtras(entry, step, byRow.get(key) ?? []);
+    const extras = stepExtras(entry, step, byRow.get(key) ?? [], c.result);
     if (!extras) continue;
     extras.dataset.key = key;
     if (open.has(key)) extras.open = true;
@@ -2686,13 +2880,13 @@ function renderHistorySteps(entry: HistoryEntry, requests: HistoryRequest[] | nu
 }
 
 /** The folded list under a step: console errors / warnings, failed requests, clicks and typing; null when none. */
-function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryRequest[]): HTMLDetailsElement | null {
+function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryRequest[], caseResult: string): HTMLDetailsElement | null {
   const problems = (step.console ?? []).filter((e) => e.level === 'error' || e.level === 'warn');
   const logs = (step.console ?? []).length - problems.length;
   const failed = requests.filter((r) => r.failed);
   const actions = step.actions ?? [];
   const notes = step.notes ?? [];
-  if (entry.kind === 'api') return apiStepExtras(step);
+  if (entry.kind === 'api') return apiStepExtras(step, caseResult);
   if (!problems.length && !failed.length && !actions.length && !notes.length && !logs && !requests.length) return null;
 
   const errors = problems.filter((e) => e.level === 'error').length;
@@ -2736,27 +2930,44 @@ function stepExtras(entry: HistoryEntry, step: HistoryStep, requests: HistoryReq
   return details;
 }
 
-/** An API recording's step: its calls (every one, failed ones in red; unfolded when one failed) and its notes. */
-function apiStepExtras(step: HistoryStep): HTMLDetailsElement | null {
+/**
+ * An API recording's step: its calls in the live view's columns (unfolded when one needs a look) and its notes.
+ * "Failed" is kept for cases: a call that got an error status is red only when its case failed or was blocked; in a
+ * passed case it is amber and says what was answered, since the tester saw it and passed the case.
+ */
+function apiStepExtras(step: HistoryStep, caseResult: string): HTMLDetailsElement | null {
   const calls = step.exchanges ?? [];
   const notes = step.notes ?? [];
   if (!calls.length && !notes.length) return null;
-  const failed = calls.filter((c) => callFailed(c)).length;
+  const odd = calls.filter((c) => callFailed(c)).length;
+  const red = odd > 0 && caseResult !== 'pass';
   const parts = [
-    calls.length && (failed ? `${failed} of ${plural(calls.length, 'call')} failed` : plural(calls.length, 'call')),
+    calls.length && (odd ? `${plural(calls.length, 'call')}, ${odd} with an error answer` : plural(calls.length, 'call')),
     notes.length && plural(notes.length, 'note'),
   ].filter(Boolean) as string[];
-  const details = el('details', `hr-extras${failed ? ' bad' : ''}`);
-  details.open = failed > 0 || calls.length <= 3;
+  const details = el('details', `hr-extras${red ? ' bad' : odd ? ' warn' : ''}`);
+  details.open = odd > 0 || calls.length <= 3;
   details.appendChild(el('summary', '', parts.join(' · ')));
   const list = el('ul');
   const items = [
-    ...calls.map((c) => ({ seconds: parseAt(c.at), at: c.at, kind: callFailed(c) ? 'request' : 'call', text: `${c.method} ${c.status || 'no response'} ${c.url}${c.expect?.length ? ` · ${expectedNote(c, callFailed(c))}` : ''} · ${c.ms} ms${c.error ? ` · ${c.error}` : ''}` })),
-    ...notes.map((n) => ({ seconds: parseAt(n.at), at: n.at, kind: 'note', text: `Note · ${n.text}` })),
+    ...calls.map((c) => ({ seconds: parseAt(c.at), call: c as typeof c | null, note: '', at: c.at })),
+    ...notes.map((n) => ({ seconds: parseAt(n.at), call: null, note: n.text, at: n.at })),
   ].sort((a, b) => a.seconds - b.seconds);
   for (const item of items) {
-    const li = el('li', item.kind);
-    li.append(el('span', 'at static', item.at), el('span', 'text', item.text));
+    if (!item.call) {
+      const li = el('li', 'note');
+      li.append(el('span', 'at static', item.at), el('span', 'text', `Note · ${item.note}`));
+      list.appendChild(li);
+      continue;
+    }
+    const c = item.call;
+    const bad = callFailed(c);
+    const li = el('li', `call-row${bad ? (red ? ' failed' : ' odd') : ''}`);
+    const status = el('span', 'status');
+    status.append(icon(bad ? (red ? 'x' : 'warn') : 'check'), c.status ? String(c.status) : 'no response');
+    li.append(el('span', 'at static', c.at), el('span', 'method', c.method), status, el('span', 'url', c.url), el('span', 'ms', `${c.ms} ms`));
+    const more = [expectedNote(c, bad), c.error].filter(Boolean).join(' · ');
+    if (more) li.append(el('span', 'more', more));
     list.appendChild(li);
   }
   details.appendChild(list);
@@ -2768,6 +2979,24 @@ function formatAt(seconds: number): string {
   const m = Math.floor(seconds / 60);
   return `${String(m).padStart(2, '0')}:${(seconds - m * 60).toFixed(1).padStart(4, '0')}`;
 }
+
+/**
+ * The player's controls are drawn over the bottom of a video, where the step label is. So the element is made taller
+ * than the picture by the controls' height, and the picture sits at its top (styles.css #hr-video).
+ */
+const PLAYER_CONTROLS_PX = 44;
+function fitPlayer(): void {
+  const video = $<HTMLVideoElement>('hr-video');
+  const room = video.parentElement?.clientWidth ?? 0;
+  if (!video.videoWidth || !room) return;
+  const ratio = video.videoWidth / video.videoHeight;
+  // As wide as the pane, unless that makes the picture taller than about half the window.
+  const pictureHeight = Math.min(room / ratio, Math.max(160, window.innerHeight * 0.48));
+  video.style.width = `${Math.round(pictureHeight * ratio)}px`;
+  video.style.height = `${Math.round(pictureHeight + PLAYER_CONTROLS_PX)}px`;
+}
+$<HTMLVideoElement>('hr-video').addEventListener('loadedmetadata', fitPlayer);
+window.addEventListener('resize', fitPlayer);
 
 /** Highlights the step being shown while the video plays. */
 $<HTMLVideoElement>('hr-video').addEventListener('timeupdate', (event) => {
@@ -3015,9 +3244,12 @@ function renderHotkeys(failed: HotkeyAction[] = []): void {
   (Object.keys(HOTKEY_LABELS) as HotkeyAction[]).forEach((action) => {
     const capturing = capturingAction === action;
     const row = el('div', `hotkey${failed.includes(action) ? ' failed' : ''}`);
-    const key = el('kbd', capturing ? 'capturing' : '', capturing ? 'Press keys…' : prettyAccelerator(hotkeys[action]));
+    const key = el('span', `keys-cell${capturing ? ' capturing' : ''}`);
+    if (capturing) key.textContent = 'Press the keys…';
+    else key.append(...keycaps(hotkeys[action]));
     const change = el('button', '', capturing ? 'Cancel' : 'Change');
     change.type = 'button';
+    change.setAttribute('aria-label', capturing ? `Cancel changing the hotkey for ${HOTKEY_LABELS[action]}` : `Change the hotkey for ${HOTKEY_LABELS[action]}`);
     change.addEventListener('click', () => {
       capturingAction = capturing ? null : action;
       renderHotkeys();
@@ -3086,7 +3318,8 @@ async function saveRumo(): Promise<boolean> {
   return result.ok;
 }
 
-async function openSettings(): Promise<void> {
+/** Opens Settings at the top, or at a section (set-testrail…). */
+async function openSettings(section = 'set-hotkeys'): Promise<void> {
   const loaded = await window.recorder.getSettings();
   settings = loaded.settings;
   renderHotkeys(loaded.failed);
@@ -3106,8 +3339,37 @@ async function openSettings(): Promise<void> {
   $<HTMLInputElement>('failure-clip').value = String(settings.preferences.failureClipSec);
   showTestRailInfo(await window.recorder.getTestRail());
   showRumoInfo(await window.recorder.getRumo());
-  $<HTMLDialogElement>('settings').showModal();
+  const dialog = $<HTMLDialogElement>('settings');
+  if (!dialog.open) dialog.showModal();
+  showSettingsSection(section, false);
 }
+
+/** Scrolls Settings to a section and marks it in the list on the left. */
+function showSettingsSection(id: string, smooth = true): void {
+  const body = $<HTMLDivElement>('settings-body');
+  const target = document.getElementById(id);
+  if (!target) return;
+  body.scrollTo({ top: target.offsetTop - body.offsetTop, behavior: smooth ? 'smooth' : 'instant' });
+  markSettingsSection(id);
+}
+
+function markSettingsSection(id: string): void {
+  document.querySelectorAll<HTMLButtonElement>('.settings-nav button').forEach((b) => {
+    if (b.dataset.section === id) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>('.settings-nav button').forEach((b) =>
+  b.addEventListener('click', () => showSettingsSection(b.dataset.section ?? '')));
+// The list follows the scroll: the section at the top of what is shown is the current one.
+$<HTMLDivElement>('settings-body').addEventListener('scroll', (event) => {
+  const body = event.currentTarget as HTMLDivElement;
+  const sections = [...body.querySelectorAll<HTMLElement>('section')];
+  const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
+  const current = atEnd ? sections[sections.length - 1] : [...sections].reverse().find((s) => s.offsetTop - body.offsetTop <= body.scrollTop + 24) ?? sections[0];
+  if (current) markSettingsSection(current.id);
+});
 
 document.addEventListener('keydown', async (event) => {
   if (!capturingAction || !settings) return;
@@ -3173,14 +3435,47 @@ $<HTMLButtonElement>('open-feature').addEventListener('click', async () => {
 $<HTMLButtonElement>('toggle-paste').addEventListener('click', () => {
   const box = $<HTMLDivElement>('paste-box');
   box.hidden = !box.hidden;
+  showNotice('cases-notice', '');
   renderCaseCard();
   if (!box.hidden) $<HTMLTextAreaElement>('paste-text').focus();
 });
 $<HTMLButtonElement>('paste-use').addEventListener('click', async () => {
-  const result = await window.recorder.parseSteps($<HTMLTextAreaElement>('paste-text').value);
-  if (result.ok) useFeature(result.feature, 'Pasted steps');
-  else setStatus(result.error, 'error');
+  // Text that isn't steps is refused here, next to it, and kept so it can be fixed.
+  const text = $<HTMLTextAreaElement>('paste-text');
+  const error = $<HTMLDivElement>('paste-error');
+  const result = text.value.trim() ? await window.recorder.parseSteps(text.value) : null;
+  const noSteps = result?.ok && featureProblem(result.feature);
+  const problem = !result ? 'Nothing pasted yet.' : !result.ok ? result.error
+    : noSteps ? `${noSteps} Start each line with Given, When, Then, And or But, or write a guide: a "# Title" and a numbered list.` : '';
+  error.textContent = problem;
+  error.hidden = !problem;
+  if (problem) {
+    setStatus('');
+    text.setAttribute('aria-invalid', 'true');
+    text.focus();
+    return;
+  }
+  text.removeAttribute('aria-invalid');
+  if (result?.ok) useFeature(result.feature, 'Pasted steps');
 });
+// The four ways to start, on the empty Cases screen, do what the controls above them do.
+$<HTMLButtonElement>('start-testrail').addEventListener('click', async () => {
+  const info = await window.recorder.getTestRail();
+  if (info.source === 'none') void openSettings('set-testrail');
+  else $<HTMLInputElement>('case-input').focus();
+});
+$<HTMLButtonElement>('start-feature').addEventListener('click', () => $<HTMLButtonElement>('open-feature').click());
+$<HTMLButtonElement>('start-paste').addEventListener('click', () => $<HTMLButtonElement>('toggle-paste').click());
+$<HTMLButtonElement>('start-tutorial').addEventListener('click', () => $<HTMLButtonElement>('open-tutorial').click());
+$<HTMLButtonElement>('pick-system').addEventListener('click', () => {
+  pickedFromSystem = true;
+  void loadSources();
+});
+$<HTMLButtonElement>('copy-chrome').addEventListener('click', async () => {
+  await window.recorder.copyText($<HTMLElement>('chrome-command').textContent ?? '');
+  setStatus('Command copied.', 'ok');
+});
+$<HTMLInputElement>('out-run').addEventListener('input', renderRunState);
 $<HTMLSelectElement>('scenario-select').addEventListener('change', (event) => {
   scenarioIndex = Number((event.target as HTMLSelectElement).value);
   rowIndex = 0;
@@ -3522,12 +3817,16 @@ void (async () => {
   settings = loaded.settings;
   if (loaded.failed.length) {
     setStatus(
-      `Some hotkeys could not be registered (${loaded.failed.map((a) => HOTKEY_LABELS[a]).join(', ')}). Change them in ⚙ Settings.`,
+      `Some hotkeys could not be registered (${loaded.failed.map((a) => HOTKEY_LABELS[a]).join(', ')}). Change them in Settings.`,
       'error',
     );
   }
   renderQueue();
   renderCaseCard();
   showView('cases');
+  // The first start says at once whether TestRail can be used, rather than after a failed Load.
+  void window.recorder.getTestRail().then((info) => {
+    if (info.source === 'none') $<HTMLSpanElement>('start-testrail-hint').textContent = 'Not set up yet: add its address and your API key in Settings.';
+  });
   $<HTMLInputElement>('case-input').focus();
 })();

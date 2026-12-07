@@ -316,6 +316,8 @@ ipcMain.on('hud-action', (_event, action: string) => {
   mainWindow?.webContents.send('hotkey', action);
 });
 
+ipcMain.handle('is-wayland', () => WAYLAND);
+
 ipcMain.handle('list-sources', async () => {
   const sources = await desktopCapturer.getSources({
     types: ['screen', 'window'],

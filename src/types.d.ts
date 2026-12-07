@@ -240,6 +240,8 @@ interface HudState {
   finishing: boolean;
   /** Epoch ms when the countdown ends and recording starts; 0 when not counting down. */
   countdownUntil: number;
+  /** The hotkeys as shown to a person ("Ctrl+Alt+P"), for the keycap hints on the buttons. */
+  keys?: Record<HotkeyAction, string>;
 }
 
 type HudAction = HotkeyAction | 'stop' | 'show-main';
@@ -371,6 +373,8 @@ interface RecorderApi {
   setHotkey(action: HotkeyAction, accelerator: string): Promise<SetHotkeyResult>;
   onHotkey(callback: (action: HotkeyAction | 'stop') => void): void;
   listSources(): Promise<CaptureSource[]>;
+  /** Wayland: listing windows and screens opens the system's picker, so the window only does it when asked. */
+  isWayland(): Promise<boolean>;
   captureBegin(): Promise<string>;
   captureChunk(data: ArrayBuffer): void;
   /** Closes and deletes the capture in progress (nothing was recorded). */
