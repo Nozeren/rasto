@@ -110,10 +110,10 @@ function redactJson(value: unknown): unknown {
  * A body whose type says nothing (none, text/plain, octet-stream…): never stored raw on a guess. A multipart body (by
  * its first line), a form, JSON, else the JSON scanner over it ("password": "x" in any text).
  */
-function redactUnknown(text: string): string {
-  if (/^--[^\r\n]{1,200}\r?\n[\s\S]*content-disposition/i.test(text.slice(0, 4096))) return redactMultipart(text, '');
+function redactUnknown(text: string, depth = 0): string {
+  if (/^--[^\r\n]{1,200}\r?\n[\s\S]*content-disposition/i.test(text.slice(0, 4096))) return redactMultipart(text, '', depth);
   if (FORM_LIKE.test(text.trim())) return redactPairs(text) ?? text;
-  if (/^\s*[[{]/.test(text)) return redactBody(text, 'application/json');
+  if (/^\s*[[{]/.test(text)) return redactBody(text, 'application/json', depth);
   return redactJsonText(text);
 }
 
@@ -178,10 +178,13 @@ function partNames(head: string): string[] | null {
  * boundary comes from the type, or from the body's first line when the type is missing. Without one, the text goes to
  * the other rules (redactUnknown).
  */
-function redactMultipart(text: string, mimeType: string): string {
+function redactMultipart(text: string, mimeType: string, depth: number): string {
+  // Parts nest (a multipart part inside a multipart body): past a few levels the whole thing is masked, so a crafted
+  // body can't recurse without end.
+  if (depth >= MAX_MULTIPART_DEPTH) return REDACTED;
   const formData = !/^\s*multipart\/(?!form-data)/i.test(mimeType);
   const boundary = /boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(mimeType)?.slice(1).find(Boolean) ?? /^--([^\r\n]{1,200})\r?\n/.exec(text)?.[1];
-  if (!boundary || !text.includes(`--${boundary}`)) return redactUnknown(text);
+  if (!boundary || !text.includes(`--${boundary}`)) return redactUnknown(text, depth);
   const parts = text.split(`--${boundary}`);
   return parts.map((part, i) => {
     if (i === 0 || part.startsWith('--')) return part;
@@ -197,7 +200,7 @@ function redactMultipart(text: string, mimeType: string): string {
     if ((names === null && !unnamedOk) || names?.some((name) => isSecretParam(name) || name.split(/\s+/).some(isSecretParam))) return `${head}${REDACTED}${part.slice(end)}`;
     if (/[\0\uFFFD]/.test(content)) return `${head}[binary, ${Buffer.byteLength(content)} bytes]${part.slice(end)}`;
     const partType = /^content-type:(.*)$/im.exec(head)?.[1].trim() ?? '';
-    return `${head}${redactBody(content, partType)}${part.slice(end)}`;
+    return `${head}${redactBody(content, partType, depth + 1)}${part.slice(end)}`;
   }).join(`--${boundary}`);
 }
 
@@ -205,11 +208,11 @@ function redactMultipart(text: string, mimeType: string): string {
  * Redacts a text body by its type: form fields (also an untyped or text/plain body shaped like a form), multipart
  * parts and JSON values with secret names; a JWT body whole. Other text is kept as is.
  */
-export function redactBody(text: string, mimeType: string): string {
+export function redactBody(text: string, mimeType: string, depth = 0): string {
   if (/jwt/i.test(mimeType)) return REDACTED;
-  if (/multipart\//i.test(mimeType)) return redactMultipart(text, mimeType);
+  if (/multipart\//i.test(mimeType)) return redactMultipart(text, mimeType, depth);
   if (/x-www-form-urlencoded/i.test(mimeType)) return redactPairs(text) ?? text;
-  if (!mimeType.trim() || /^(text\/plain|application\/octet-stream|binary\/octet-stream)/i.test(mimeType)) return redactUnknown(text);
+  if (!mimeType.trim() || /^(text\/plain|application\/octet-stream|binary\/octet-stream)/i.test(mimeType)) return redactUnknown(text, depth);
   if (/json/i.test(mimeType) || /^\s*[[{]/.test(text)) {
     try {
       const parsed = JSON.parse(text) as unknown;
@@ -224,6 +227,9 @@ export function redactBody(text: string, mimeType: string): string {
   }
   return text;
 }
+
+/** How deep multipart parts may nest before the part is masked whole. */
+const MAX_MULTIPART_DEPTH = 4;
 
 /** A key as JSON spells it, `\uXXXX` escapes decoded (so "password" is seen as "password"). */
 function decodeKey(raw: string): string {

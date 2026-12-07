@@ -244,6 +244,23 @@ check('multipart: malformed parts fail closed, text parts by their own type, rel
   }
 });
 
+check('multipart: deep nesting is masked, not recursed without end (typed and untyped)', () => {
+  const nest = (n, typed) => {
+    let body = 'password=N-SECRET';
+    for (let i = 0; i < n; i += 1) {
+      const b = `B${i}`;
+      body = `--${b}\r\nContent-Disposition: form-data; name="p"\r\n${typed ? `Content-Type: multipart/mixed; boundary=B${i - 1}\r\n` : ''}\r\n${body}\r\n--${b}--\r\n`;
+    }
+    return body;
+  };
+  for (const typed of [true, false]) {
+    const started = Date.now();
+    const out = har.redactBody(nest(5000, typed), typed ? 'multipart/form-data; boundary=B4999' : '');
+    noSecret(out, `nested ${typed ? 'typed' : 'untyped'}`);
+    assert.ok(Date.now() - started < 2000, 'deep nesting took too long');
+  }
+});
+
 check('Keep secrets on: stored as it was (still capped)', () => {
   const stored = api.redactExchange(api.checkExchange({ request: { method: 'GET', url: 'http://h/x?token=KEPT' }, response: { status: 200, body: '{"password":"KEPT"}', headers: { 'content-type': 'application/json' } } }), true);
   assert.match(stored.request.url, /KEPT/);
