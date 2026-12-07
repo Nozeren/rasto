@@ -28,6 +28,45 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.04);
   --radius: 12px;
   color-scheme: light;
+
+  /* ---- Design tokens (docs/design/ui-ux.md). New and restyled screens use these; the names above stay for the
+     screens not restyled yet. ---- */
+  /* Type: caption, body, row title (600), card title (600), screen title (600), outcome headline (700). */
+  --fs-caption: 12px;
+  --fs-body: 13px;
+  --fs-row: 14px;
+  --fs-card: 16px;
+  --fs-screen: 20px;
+  --fs-outcome: 28px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --r-chip: 4px;
+  --r-control: 6px;
+  --r-card: 10px;
+  --r-pill: 999px;
+  --h-compact: 28px;
+  --h-control: 36px;
+  --h-primary: 44px;
+  /* Colour roles. Each state has a text colour for the theme's surfaces and a tint to sit on; a state is always
+     shown with a word and a mark as well. Blue (--accent) is for what can be clicked, never for a state. */
+  --c-pass: #11703a;
+  --c-pass-tint: #dff3e6;
+  --c-fail: #b3212a;
+  --c-fail-tint: #fde7e7;
+  --c-warn: #8a4b00;
+  --c-warn-tint: #fdefd8;
+  --c-info: #5b2bc4;
+  --c-info-tint: #ece5fb;
+  --c-record: #c4261c;
+  --c-record-tint: #fde6e3;
+  --c-neutral-tint: #e9e9ee;
+  /* Behind white text, in both themes. */
+  --c-record-fill: #d42a1f;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -50,6 +89,17 @@
     --kw-then: #4cd98b;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     color-scheme: dark;
+    --c-pass: #4cd98b;
+    --c-pass-tint: #17382a;
+    --c-fail: #ff8a8d;
+    --c-fail-tint: #45222a;
+    --c-warn: #f5ab4a;
+    --c-warn-tint: #43301a;
+    --c-info: #c4b5fd;
+    --c-info-tint: #33294f;
+    --c-record: #ff8078;
+    --c-record-tint: #472320;
+    --c-neutral-tint: #3a3a3c;
   }
 }
 
@@ -461,3 +511,29 @@ main { grid-row: 3; }
 .hr-chapter { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; text-align: left; padding: 5px 8px; font-size: 13px; border: none; background: none; border-radius: 6px; }
 .hr-chapter:hover { background: var(--surface-2); }
 .hr-chapter .at { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
+
+/* ==== Shared pieces on the design tokens: icons and the state chip ==== */
+
+/* Icons: inline SVG from the sprite in index.html, drawn in the text colour. */
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+.icon.solid { fill: currentColor; stroke: none; }
+
+/* A state, always as a mark and a word. */
+.state-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: var(--h-compact); padding: 0 10px 0 8px;
+  border-radius: var(--r-chip); font-size: var(--fs-body); font-weight: 700; white-space: nowrap;
+  background: var(--c-neutral-tint); color: var(--text);
+}
+.state-chip[data-state="recording"] { background: var(--c-record-tint); color: var(--c-record); }
+.state-chip[data-state="paused"], .state-chip[data-state="starting"], .state-chip[data-state="stopped"] { background: var(--c-warn-tint); color: var(--c-warn); }
+.state-chip[data-state="api"] { background: var(--c-info-tint); color: var(--c-info); }
+.state-chip[data-state="pass"] { background: var(--c-pass-tint); color: var(--c-pass); }
+.state-chip[data-state="fail"] { background: var(--c-fail-tint); color: var(--c-fail); }
+.state-chip[data-state="blocked"] { background: var(--c-warn-tint); color: var(--c-warn); }
+/* While recording the mark breathes a little; it never fades below what can be seen. */
+.state-chip[data-state="recording"] .icon, .state-chip[data-state="api"] .icon { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: 0.6; } }
+/* In a list of cases: smaller, as wide as the longest word so the titles line up. */
+.state-chip.small { height: 22px; min-width: 104px; padding: 0 8px 0 6px; font-size: var(--fs-caption); }
+.state-chip.small .icon { width: 14px; height: 14px; }
+

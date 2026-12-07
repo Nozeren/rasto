@@ -241,6 +241,27 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** An icon from the sprite in index.html (i-<name>), drawn in the text colour. Decorative: the word next to it says it. */
+function icon(name: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.appendChild(use);
+  return svg;
+}
+
+/** A state as a mark and a word (never colour alone): Recording, Paused, Passed, Failed… `state` picks its colours. */
+function stateChip(state: string, iconName: string, text: string, small = false): HTMLSpanElement {
+  const chip = el('span', `state-chip${small ? ' small' : ''}`);
+  chip.dataset.state = state;
+  chip.append(icon(iconName), el('span', '', text));
+  return chip;
+}
+
 function isRecording(): boolean {
   return apiRun || (mediaRecorder !== null && mediaRecorder.state !== 'inactive');
 }
