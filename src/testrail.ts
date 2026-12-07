@@ -176,6 +176,22 @@ export async function loadCase(caseId: number): Promise<Feature> {
     };
   }
 
+  // Steps written as one text (TestRail's text template) without a Scenario line: Given / When / Then lines are a
+  // scenario all the same; any other text is one step per line. Without this such a case had no steps at all.
+  if (!separated.length && stepsText.trim()) {
+    const wrapped = parseGherkin(`Scenario: ${tc.title.replace(/\s+/g, ' ')}\n${preconds}\n${stepsText}`);
+    const scenario = wrapped.scenarios[0];
+    if (scenario?.steps.length) {
+      return { name: tc.title, background: wrapped.background, scenarios: [{ ...scenario, name: tc.title, caseId: id }] };
+    }
+    const lines = stepsText.split('\n').map((line) => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    return {
+      name: tc.title,
+      background: parsed.background,
+      scenarios: [{ name: tc.title, tags: [], caseId: id, steps: lines.map((text) => ({ keyword: '', text, extra: [] })), examples: null }],
+    };
+  }
+
   // Not Gherkin: one step per TestRail step, "content → expected".
   const steps: Step[] = separated
     .map((s) => {
