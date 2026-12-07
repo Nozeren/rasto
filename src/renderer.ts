@@ -2653,12 +2653,17 @@ async function remoteRecord(args: Record<string, unknown>): Promise<Record<strin
       return { ok: false, error: `No browser tab title or URL contains "${args.tab}" (debugging port ${settings?.preferences.browserPort})`, tabs: tabs.map((t) => `${t.name} · ${t.url}`) };
     }
   } else {
+    // pick (Wayland, asked for on purpose): listing opens the system picker; what the person chose there is recorded.
     await loadSources();
-    const wanted = String(args.window).toLowerCase();
+    const wanted = String(args.window ?? '').toLowerCase();
+    const screens = allSources.filter((s) => s.kind !== 'tab');
     // sourceId: the one source the person allowed in Rasto's dialog (no HUD); nothing else may be recorded instead.
     source = typeof args.sourceId === 'string'
       ? allSources.find((s) => s.id === args.sourceId)
-      : allSources.find((s) => s.kind !== 'tab' && s.name.toLowerCase().includes(wanted));
+      : args.pick === true
+        ? screens[0]
+        : screens.find((s) => s.name.toLowerCase().includes(wanted));
+    if (!source && args.pick === true) return { ok: false, error: 'Nothing was chosen in the system picker' };
     if (!source) {
       return { ok: false, error: `No window or screen title contains "${args.window}"`, windows: allSources.filter((s) => s.kind !== 'tab').map((s) => s.name) };
     }

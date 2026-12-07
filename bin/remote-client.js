@@ -52,8 +52,8 @@ module.exports = {
   postRumo: (recording) => request('POST', '/post/rumo', { recording: recording && maybePath(recording) }),
   windows: () => request('GET', '/windows'),
   tabs: () => request('GET', '/tabs'),
-  record: ({ feature, steps, testrail, api, window, tab, subject, config, run, hud }) =>
-    request('POST', '/record', { feature: feature ? path.resolve(feature) : undefined, steps, testrail, api, window, tab, subject, config, run, hud }),
+  record: ({ feature, steps, testrail, api, window, tab, pick, subject, config, run, hud }) =>
+    request('POST', '/record', { feature: feature ? path.resolve(feature) : undefined, steps, testrail, api, window, tab, pick, subject, config, run, hud }),
   request: ({ method, url, headers, body, json, timeoutMs, expect }) => request('POST', '/request', { method, url, headers, body, json, timeoutMs, expect }),
   exchange: (exchange) => request('POST', '/exchange', exchange),
   control: (action) => request('POST', '/control', { action }),

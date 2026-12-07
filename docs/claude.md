@@ -82,9 +82,9 @@ Every tool answers JSON with `ok`. Paths are absolute. `?` marks an optional par
 
 | Tool | Parameters | Does |
 |---|---|---|
-| `rasto_windows` | | The windows and screens Rasto can record |
+| `rasto_windows` | | The windows and screens Rasto can record (on Wayland: an explanation; the system picker chooses there) |
 | `rasto_tabs` | | The tabs of the browser on the debugging port |
-| `rasto_record` | `feature`, `steps` or `testrail` (`C101,C102` or `R100`), `window?`, `tab?` or `api?`, `subject?`, `config?`, `run?`, `hud?` | Records a `.feature`, a `.md` guide, Gherkin text or TestRail cases in the window or tab whose title (or URL) contains the text, or with `api: true` as an API recording (no video); `run` posts the results to that TestRail run; `hud: false` records a window with no HUD or countdown (unattended) |
+| `rasto_record` | `feature`, `steps` or `testrail` (`C101,C102` or `R100`), `window?`, `tab?` or `api?`, `pick?`, `subject?`, `config?`, `run?`, `hud?` | Records a `.feature`, a `.md` guide, Gherkin text or TestRail cases in the window or tab whose title (or URL) contains the text, or with `api: true` as an API recording (no video); `run` posts the results to that TestRail run; `hud: false` records a window with no HUD or countdown (unattended; refused on Wayland); `pick: true` (Wayland) opens the system picker for the person to choose |
 | `rasto_request` | `method?`, `url`, `headers?`, `body?` or `json?`, `timeoutMs?`, `expect?` | During an API recording: sends the request, logs it (redacted) under the step current when sent, answers the real response (body cut at 64 KB). With `expect` (e.g. 404), `failed` means "not that status" |
 | `rasto_exchange` | `request`, `response` or `error`, `startedAt`, `timeMs` | During an API recording: logs a call made with another client |
 | `rasto_control` | `action`: `next`, `previous`, `pause`, `pass`, `fail`, `blocked`, `done`, `stop` | What the hotkeys do. During an API recording it answers in short: `{ ok, case, step, stepIndex, steps, result?, ended? }` |

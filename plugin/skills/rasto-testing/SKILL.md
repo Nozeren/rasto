@@ -54,5 +54,7 @@ being recorded; pass `hud: false` only when nobody is (an unattended run).
 - Bug reports state only what the evidence shows. Separate what you observed from what you suspect.
 - Never put secrets, passwords or personal data in notes: they go into the video and TestRail.
 - You can't lower privacy (keep secrets in the .har, stop blurring, record a window or screen with no HUD): Rasto asks
-  the person in a dialog. Don't ask them to allow it unless they asked for it.
+  the person in a confirm window. Don't ask them to allow it unless they asked for it.
+- On Wayland, record a browser tab (`tab`) or an API recording. A window needs `pick: true`, which opens the system
+  picker on the person's screen: only when they asked for a window recording.
 - Check a video's frames before telling the user it is safe to share. Blurring is best effort.

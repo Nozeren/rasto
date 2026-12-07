@@ -39,8 +39,9 @@ Recording:
   ${NAME} tabs                          tabs of the browser on the debugging port (recordable headless)
   ${NAME} record (<file.feature | guide.md> | --steps "<Gherkin>" | --testrail <C101,C102 | R100>)
                  (--window <title> | --tab <title or URL> | --api)
-                 [--subject <name>] [--config <name>] [--run <R100>] [--no-hud]
-                                   (--run: post results to that TestRail run once saved; --no-hud: no HUD, no countdown)
+                 [--subject <name>] [--config <name>] [--run <R100>] [--no-hud] [--pick]
+                                   (--run: post results to that TestRail run once saved; --no-hud: no HUD, no countdown;
+                                    --pick: Wayland, open the system picker to choose the window)
   ${NAME} next | previous | pause | pass | fail | blocked | done          (done ends a guide)
   ${NAME} ${legacy ? 'stop' : 'stop-recording'}                ends the recording and saves it
   ${NAME} note <text>                   a note on the step on screen
@@ -104,13 +105,16 @@ const HELP = {
             ${NAME} config set testrail.key -      (then type it)
             ${NAME} config keys`,
   windows: `${NAME} windows
-  The windows and screens Rasto can record (titles), for record --window.`,
+  The windows and screens Rasto can record (titles), for record --window. On Wayland it explains instead (listing
+  would open the system picker): use record --window … --pick, or a tab.`,
   tabs: `${NAME} tabs
   Tabs of the browser on the debugging port (rasto config get browser.port), for record --tab. Headless works.`,
   record: `${NAME} record (<file.feature | guide.md> | --steps "<Gherkin>" | --testrail <C101,C102 | R100>)
-             (--window <title> | --tab <title or URL> | --api) [--subject <name>] [--config <name>] [--run <R100>] [--no-hud]
+             (--window <title> [--pick] | --tab <title or URL> | --api) [--subject <name>] [--config <name>] [--run <R100>] [--no-hud]
   Queues every Scenario (every Examples row) and starts recording. --api: no video, send the calls with \`${NAME} request\`.
   --run posts results to that TestRail run once saved. --no-hud on a window / screen asks you in a Rasto dialog.
+  Wayland: the system picker chooses the window; --pick opens it (you choose there). --no-hud is refused there.
+  Tab and API recordings work the same everywhere.
   Examples: ${NAME} record checkout.feature --tab localhost:3000
             ${NAME} record --api --steps $'@C201\\nScenario: Health\\n  Then it is up'`,
   request: `${NAME} request <METHOD> <url> [--header "Name: value"]… [--data <body> | --json <json>] [--timeout <ms>] [--expect <status>[,…]]
@@ -205,7 +209,8 @@ function run(args) {
   if (command === 'post' && rest[0] === 'rumo') return rasto.postRumo(rest[1] && !rest[1].startsWith('--') ? rest[1] : undefined);
   const feature = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
   const api = rest.includes('--api');
-  if (command === 'record' && (feature || option(rest, 'steps') || option(rest, 'testrail')) && (api || option(rest, 'window') || option(rest, 'tab'))) {
+  const pick = rest.includes('--pick');
+  if (command === 'record' && (feature || option(rest, 'steps') || option(rest, 'testrail')) && (api || option(rest, 'window') || option(rest, 'tab') || pick)) {
     // No HUD on a window or screen: what is on screen is recorded without telling anyone there. A tab or an API
     // recording has no HUD anyway.
     if (rest.includes('--no-hud') && !api && !option(rest, 'tab')) confirmHint(`record "${option(rest, 'window')}" with no HUD`);
@@ -216,6 +221,7 @@ function run(args) {
       api: api || undefined,
       window: option(rest, 'window'),
       tab: option(rest, 'tab'),
+      pick: pick || undefined,
       subject: option(rest, 'subject'),
       config: option(rest, 'config'),
       run: option(rest, 'run'),

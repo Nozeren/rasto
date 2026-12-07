@@ -207,7 +207,17 @@ const HUD_HEIGHT = 124;
 let hidMainForRecording = false;
 
 /** No HUD this session (`--no-hud`) or by the saved preference (`rasto config set recording.hud false`). */
-const noHud = () => sessionNoHud || settings?.preferences.hud === false;
+/**
+ * Wayland: windows and screens are chosen in the system's picker (the portal), which getSources opens on the person's
+ * screen. So nothing here lists sources on Wayland by itself, and the picker opens only when asked for (record --pick).
+ */
+const WAYLAND = process.platform === 'linux'
+  && (process.env.XDG_SESSION_TYPE === 'wayland' || (!!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY));
+const WAYLAND_PICKER = 'On Wayland the system picker chooses the window or screen, so Rasto can\'t list them without opening it. '
+  + 'Use rasto record --window <title> --pick to open the picker on purpose (you choose there), or record a browser tab (rasto tabs, record --tab) or an API recording (--api).';
+
+/** No HUD on window / screen recordings. Never on Wayland: the picker can't be tied to a source the person allowed. */
+const noHud = () => !WAYLAND && (sessionNoHud || settings?.preferences.hud === false);
 
 /**
  * Opens the HUD for a window or screen recording; answers whether it is shown. Without it (`wanted` false: the
@@ -785,6 +795,7 @@ ipcMain.on('remote-reply', (_event, id: number, result: unknown) => {
 });
 
 async function remoteWindows(): Promise<unknown> {
+  if (WAYLAND) return { ok: true, wayland: true, windows: [], note: WAYLAND_PICKER };
   const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
   return { ok: true, windows: sources.map((s) => ({ name: s.name, kind: s.id.startsWith('screen') ? 'screen' : 'window' })) };
 }
@@ -964,6 +975,12 @@ async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
   if ([given(body.feature), !!steps, given(body.testrail)].filter(Boolean).length !== 1) {
     return { ok: false, error: 'give one of feature (the absolute path of a .feature file or a .md guide), steps (Gherkin text) or testrail (C101,C102 or R100)' };
   }
+  if (given(body.pick) && typeof body.pick !== 'boolean') return { ok: false, error: 'pick must be true or false' };
+  if (WAYLAND && !api && !body.tab) {
+    // The picker can't be bound to a source allowed beforehand, so no recording of the screen without the HUD here.
+    if (body.hud === false || sessionNoHud) return { ok: false, wayland: true, error: 'On Wayland a window or screen is always recorded with the HUD: the system picker chooses the source, so a no-HUD recording can\'t be tied to one you allowed. Record a browser tab or an API recording without a HUD instead.' };
+    if (body.pick !== true) return { ok: false, wayland: true, error: WAYLAND_PICKER };
+  }
   // No HUD on a window or screen capture records whatever is on screen without telling the person there; a tab or an
   // API recording has no HUD anyway.
   if (body.hud === false && !api && !body.tab) {
@@ -987,11 +1004,11 @@ async function remoteRecord(body: Record<string, unknown>): Promise<unknown> {
   const featurePath = String(body.feature ?? '');
   if (!steps && !path.isAbsolute(featurePath)) return { ok: false, error: 'feature must be an absolute path to a .feature file or a .md guide' };
   if (api && (body.window || body.tab)) return { ok: false, error: 'an API recording has no window or tab: give api: true, or window / tab for a video' };
-  if (!api && !body.window && !body.tab) return { ok: false, error: 'window (part of a window or screen title) or tab (part of a browser tab title or URL) is required, or api: true for an API recording' };
+  if (!api && !body.window && !body.tab && !(WAYLAND && body.pick === true)) return { ok: false, error: 'window (part of a window or screen title) or tab (part of a browser tab title or URL) is required, or api: true for an API recording' };
   try {
     const feature = parseSteps(steps || (await fs.readFile(featurePath, 'utf-8')));
     if (api && feature.kind === 'guide') return { ok: false, error: 'a guide is a how-to video, not an API test: give Gherkin steps for an API recording' };
-    const target = api ? { api: true } : body.tab ? { tab: String(body.tab) } : { window: String(body.window) };
+    const target = api ? { api: true } : body.tab ? { tab: String(body.tab) } : { window: String(body.window ?? ''), pick: WAYLAND && body.pick === true };
     return await askRenderer('record', { feature, source: steps ? 'Steps' : path.basename(featurePath), ...target, sourceId: body.sourceId, subject: body.subject, config: body.config, run: body.run, hud: body.hud });
   } catch (error) {
     return failure(error);
@@ -1209,6 +1226,11 @@ async function allowNoHud(args: string[]): Promise<void> {
   const request = args.find((arg) => arg.startsWith('--no-hud-request='))?.slice('--no-hud-request='.length).slice(0, 64);
   if (sessionNoHud) {
     if (request) noHudAnswers[request] = 'allowed';
+    return;
+  }
+  if (WAYLAND) {
+    console.error('[remote] --no-hud refused: on Wayland window and screen recordings always show the HUD');
+    if (request) noHudAnswers[request] = 'refused on Wayland: window and screen recordings always show the HUD there';
     return;
   }
   if (request) noHudAnswers[request] = 'pending';
