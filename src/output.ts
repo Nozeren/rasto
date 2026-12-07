@@ -170,8 +170,11 @@ export interface LoggedExchange {
   url: string;
   status: number;
   ms: number;
+  /** Not what was expected: a 4xx / 5xx, or with `expect` a status not in it; or no response. */
   failed?: true;
   error?: string;
+  /** The statuses the caller expected (rasto_request `expect`). */
+  expect?: number[];
 }
 
 /**
@@ -221,8 +224,9 @@ export async function writeStepLog(
 }
 
 export function loggedExchange(e: ExchangeSummary): LoggedExchange {
-  const failed = e.status >= 400 || e.status === 0 || !!e.error;
-  return { index: e.index, at: formatTime(e.atMs), method: e.method, url: e.url, status: e.status, ms: e.timeMs, ...(failed ? { failed: true as const } : {}), ...(e.error ? { error: e.error } : {}) };
+  // As api.ts failedExchange (not imported: api.ts uses this module).
+  const failed = e.status === 0 || !!e.error || (e.expect?.length ? !e.expect.includes(e.status) : e.status >= 400);
+  return { index: e.index, at: formatTime(e.atMs), method: e.method, url: e.url, status: e.status, ms: e.timeMs, ...(failed ? { failed: true as const } : {}), ...(e.error ? { error: e.error } : {}), ...(e.expect?.length ? { expect: e.expect } : {}) };
 }
 
 /**

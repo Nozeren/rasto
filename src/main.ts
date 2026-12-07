@@ -6,7 +6,7 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, screen, shell, systemPreferences } from 'electron';
 import { promises as fs, rmSync } from 'fs';
 import path from 'path';
-import { buildApiHar, checkExchange, checkRequest, Exchange, ExchangePlace, perform, redactExchange } from './api';
+import { buildApiHar, checkExchange, checkRequest, Exchange, ExchangePlace, failedExchange, perform, redactExchange } from './api';
 import { compress } from './compress';
 import { RawRequest, startBrowserCapture, stopBrowserCapture } from './capture';
 import { listTabs } from './devtools';
@@ -36,11 +36,34 @@ const startHidden = process.argv.includes('--hidden') || process.env.RASTO_HIDDE
 /** Nobody is there to answer a question: an agent's run, or the development snapshot below. */
 const unattended = startHidden || !!process.env.RASTO_SNAPSHOT;
 
+type StoredExchange = { exchange: Exchange; place: ExchangePlace };
+
 /**
- * An API recording under way (api.ts): its exchanges, redacted, with where each was logged. Set when the window starts
- * one, cleared once it is saved; while null, /request and /exchange are refused.
+ * The API recording that runs (api.ts): its exchanges, redacted, with where each was logged, and what aborts its
+ * requests still in flight. Set when the window starts one and cleared when it stops (or the window dies); while null,
+ * /request and /exchange are refused.
  */
-let apiRun: { exchanges: { exchange: Exchange; place: ExchangePlace }[] } | null = null;
+let apiRun: { exchanges: StoredExchange[]; abort: AbortController } | null = null;
+
+/** An API recording that ended but isn't saved yet (saving, or a save that failed and can be tried again). */
+let unsavedApi: StoredExchange[] | null = null;
+
+/** Ends the running API recording: requests in flight are aborted, its exchanges wait to be saved. */
+function endApiRun(): void {
+  if (!apiRun) return;
+  apiRun.abort.abort();
+  unsavedApi = apiRun.exchanges;
+  apiRun = null;
+}
+
+/**
+ * The API recording, if it still runs: the window that has its steps must be alive too (render-process-gone can come
+ * late, and a call accepted meanwhile would hit the server and never be logged).
+ */
+function liveApiRun(): typeof apiRun {
+  if (apiRun && (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isCrashed())) endApiRun();
+  return apiRun;
+}
 
 /** A recording is under way: the HUD is up (also during the countdown), a capture is being written, or an API recording runs. */
 function recordingInProgress(): boolean {
@@ -75,11 +98,18 @@ function guardRecording(event: Electron.Event): void {
 /** The page that owns the recorder died: end the recording and reload, which offers what was captured on the Cases screen. */
 async function recorderCrashed(reason: string): Promise<void> {
   console.error(`[renderer] gone during a recording: ${reason}`);
+  // At once: from here /request and /exchange are refused, and requests in flight are aborted.
+  const api = apiRun !== null;
+  endApiRun();
   hudWindow?.destroy();
   hudWindow = null;
   stopScreencast();
   await endCapture();
   capturedRequests = await stopBrowserCapture().catch(() => null);
+  if (api) {
+    // The page that had the steps is gone; its calls are kept as a .har on their own.
+    await saveCrashedApi().catch((error: Error) => console.error(`[save] API calls after a crash: ${error.message}`));
+  }
   mainWindow?.webContents.reload();
   if (!startHidden) mainWindow?.show();
 }
@@ -339,7 +369,8 @@ async function saveRecording(webm: string, meta: RecordingMeta, output: OutputSe
  */
 async function saveApiRecording(meta: RecordingMeta): Promise<unknown> {
   lastSaved = null;
-  const stored = apiRun?.exchanges ?? [];
+  endApiRun();
+  const stored = unsavedApi ?? [];
   const output = settings.output;
   try {
     const folder = outputFolder(output);
@@ -355,7 +386,7 @@ async function saveApiRecording(meta: RecordingMeta): Promise<unknown> {
       console.error(`[save] report: ${error.message}`);
       return undefined;
     });
-    apiRun = null;
+    unsavedApi = null;
     settings.recent = {
       subjects: remember(settings.recent.subjects, output.subject),
       configs: remember(settings.recent.configs, output.config),
@@ -368,9 +399,25 @@ async function saveApiRecording(meta: RecordingMeta): Promise<unknown> {
   }
 }
 
+/** The calls of an API recording whose window crashed: a .har only ("NN_api-unsaved.har"), no steps to log them under. */
+async function saveCrashedApi(): Promise<void> {
+  const stored = unsavedApi;
+  unsavedApi = null;
+  if (!stored?.length) return;
+  const folder = outputFolder(settings.output);
+  await fs.mkdir(folder, { recursive: true });
+  const file = path.join(folder, `${String(await nextSeq(folder)).padStart(2, '0')}_api-unsaved.har`);
+  await fs.writeFile(file, JSON.stringify(buildApiHar(stored, app.getVersion()).har, null, 1));
+  console.error(`[save] the window crashed during an API recording; its calls are in ${file}`);
+}
+
 ipcMain.handle('api-begin', async () => {
-  apiRun = { exchanges: [] };
+  // A failed save's calls are dropped now: the Done screen said they're kept until the next recording.
+  endApiRun();
+  unsavedApi = null;
+  apiRun = { exchanges: [], abort: new AbortController() };
 });
+ipcMain.handle('api-end', async () => endApiRun());
 ipcMain.handle('save-api-recording', async (_event, meta: RecordingMeta) => saveApiRecording(meta));
 
 // Recording in progress: the capture goes to disk as it comes (unsaved.ts).
@@ -854,10 +901,9 @@ const NO_API_RECORDING = 'No API recording is running: start one with rasto_reco
  * Files an exchange (already redacted for storage) under the step the window has current, and keeps it for the .har.
  * Answers where it went, or why it wasn't logged (the recording ended meanwhile).
  */
-async function logExchange(exchange: Exchange): Promise<{ ok: true; logged: ExchangePlace } | { ok: false; error: string }> {
+async function logExchange(exchange: Exchange, run = apiRun): Promise<{ ok: true; logged: ExchangePlace } | { ok: false; error: string }> {
   const stored = redactExchange(exchange, settings.preferences.keepSecrets);
-  const run = apiRun;
-  if (!run) return { ok: false, error: 'The API recording ended before this call finished: it was not logged' };
+  if (!run || run !== apiRun) return { ok: false, error: 'The API recording ended before this call finished: it was not logged' };
   const answer = (await askRenderer('exchange', {
     method: stored.request.method,
     url: stored.request.url,
@@ -865,6 +911,7 @@ async function logExchange(exchange: Exchange): Promise<{ ok: true; logged: Exch
     timeMs: stored.timeMs,
     startedAt: stored.startedAt,
     ...(stored.error ? { error: stored.error } : {}),
+    ...(stored.expect ? { expect: stored.expect } : {}),
   })) as { ok: boolean; error?: string } & ExchangePlace;
   if (!answer.ok) return { ok: false, error: answer.error ?? 'Not logged' };
   const place: ExchangePlace = { index: answer.index, atMs: answer.atMs, case: answer.case, step: answer.step };
@@ -874,13 +921,17 @@ async function logExchange(exchange: Exchange): Promise<{ ok: true; logged: Exch
 
 /** POST /request: performs the request, logs it (redacted) under the current step, answers the real response. */
 async function remoteRequest(body: Record<string, unknown>): Promise<unknown> {
-  if (!apiRun) return { ok: false, error: NO_API_RECORDING };
+  const run = liveApiRun();
+  if (!run) return { ok: false, error: NO_API_RECORDING };
   try {
-    const { exchange, answer } = await perform(checkRequest(body));
-    const logged = await logExchange(exchange);
+    const input = checkRequest(body);
+    // Filed under the step that was current when it was sent; aborted if the recording stops meanwhile.
+    const { exchange, answer } = await perform(input, run.abort.signal);
+    const logged = await logExchange(exchange, run);
     const where = logged.ok ? { logged: logged.logged } : { logged: null, warning: logged.error };
-    if (answer.error) return { ...answer, ok: false, error: `No response: ${answer.error}`, ...where };
-    return { ok: true, ...answer, failed: answer.status >= 400, ...where };
+    const expected = input.expect ? { expected: input.expect } : {};
+    if (answer.error && !answer.status) return { ...answer, ok: false, error: `No response: ${answer.error}`, ...expected, ...where };
+    return { ok: true, ...answer, failed: failedExchange({ status: answer.status, error: answer.error, expect: input.expect }), ...expected, ...where };
   } catch (error) {
     return failure(error);
   }
@@ -888,7 +939,7 @@ async function remoteRequest(body: Record<string, unknown>): Promise<unknown> {
 
 /** POST /exchange: logs an exchange made elsewhere (the pytest plugin) under the current step. */
 async function remoteExchange(body: Record<string, unknown>): Promise<unknown> {
-  if (!apiRun) return { ok: false, error: NO_API_RECORDING };
+  if (!liveApiRun()) return { ok: false, error: NO_API_RECORDING };
   try {
     return await logExchange(checkExchange(body));
   } catch (error) {

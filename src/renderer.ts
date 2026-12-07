@@ -421,7 +421,8 @@ function buildCase(feature: GherkinFeature, sIndex: number, rIndex: number, with
     part: step.part,
   });
   const guide = feature.kind === 'guide';
-  const id = guide ? 'GUIDE' : scenario.caseId ?? 'CASE';
+  // Without a @C tag, the scenario's number in the feature: S1, S2… (distinct in file names, History and results).
+  const id = guide ? 'GUIDE' : scenario.caseId ?? `S${sIndex + 1}`;
   const title = examples && row ? substitute(scenario.name || feature.name, examples.headers, row) : scenario.name || feature.name;
   return {
     id,
@@ -1312,8 +1313,16 @@ function renderRecording(): void {
   if (apiRun) renderApiCalls();
 }
 
-function callFailed(call: { status: number; error?: string }): boolean {
-  return call.status >= 400 || call.status === 0 || !!call.error;
+/** A live call: no response, or a status not expected (with `expect`, not in it; without, 4xx / 5xx). A logged one: its flag. */
+function callFailed(call: { status: number; error?: string; expect?: number[]; failed?: true }): boolean {
+  if ('ms' in call) return !!call.failed;
+  if (call.status === 0 || call.error) return true;
+  return call.expect?.length ? !call.expect.includes(call.status) : call.status >= 400;
+}
+
+/** "expected 404 ✓" for a call made with `expect`, else ''. */
+function expectedNote(call: { expect?: number[] }, failed: boolean): string {
+  return call.expect?.length ? `expected ${call.expect.join(' or ')} ${failed ? '✗' : '✓'}` : '';
 }
 
 /** The calls of the step being run (this visit of it), newest last, and the recording's count. */
@@ -1327,8 +1336,9 @@ function renderApiCalls(): void {
     const li = el('li', failed ? 'failed' : '');
     const status = call.status ? String(call.status) : 'no response';
     li.append(el('span', 'method', call.method), el('span', 'status', status), el('span', 'url', call.url), el('span', 'ms', `${call.timeMs} ms`));
+    if (call.expect?.length) li.append(el('span', 'expect', expectedNote(call, failed)));
     if (call.error) li.append(el('span', 'error', call.error));
-    li.setAttribute('aria-label', `${call.method} ${call.url}: ${failed ? 'failed, ' : ''}${status}${call.error ? ` (${call.error})` : ''}, ${call.timeMs} milliseconds`);
+    li.setAttribute('aria-label', `${call.method} ${call.url}: ${failed ? 'failed, ' : ''}${status}${call.expect?.length ? `, ${expectedNote(call, failed)}` : ''}${call.error ? ` (${call.error})` : ''}, ${call.timeMs} milliseconds`);
     list.appendChild(li);
   }
   list.lastElementChild?.scrollIntoView({ block: 'nearest' });
@@ -1344,13 +1354,26 @@ function renderApiCalls(): void {
  */
 function addExchange(args: Record<string, unknown>): Record<string, unknown> {
   if (!apiRun || !activeCase || finishing) return { ok: false, error: 'No API recording is running' };
-  const current = loggedCases[loggedCases.length - 1];
-  const step = current?.steps.at(-1);
-  if (!current || !step) return { ok: false, error: 'No step yet' };
   const timeMs = Math.max(0, Number(args.timeMs) || 0);
-  // Placed when it started (the response took timeMs), never before its step.
-  const atMs = Math.max(step.atMs, elapsedMs() - timeMs);
-  const call: ApiCall = { index: apiCallCount++, atMs, method: String(args.method), url: String(args.url), status: Number(args.status) || 0, timeMs, ...(args.error ? { error: String(args.error) } : {}) };
+  // When it was sent, in recording time: from its start time, else from how long the response took.
+  const wall = Date.parse(String(args.startedAt ?? ''));
+  const sentMs = Math.max(0, elapsedMs() - (Number.isFinite(wall) ? Math.max(0, Date.now() - wall) : timeMs));
+  // Filed under the step that was current when it was sent (a slow call answered after `next` stays where it began).
+  let current: LoggedCase | undefined;
+  let step: LoggedStep | undefined;
+  for (let c = loggedCases.length - 1; c >= 0 && !step; c -= 1) {
+    for (let s = loggedCases[c].steps.length - 1; s >= 0; s -= 1) {
+      if (loggedCases[c].steps[s].atMs <= sentMs || (c === 0 && s === 0)) {
+        current = loggedCases[c];
+        step = loggedCases[c].steps[s];
+        break;
+      }
+    }
+  }
+  if (!current || !step) return { ok: false, error: 'No step yet' };
+  const atMs = Math.max(step.atMs, sentMs);
+  const expect = Array.isArray(args.expect) ? { expect: (args.expect as unknown[]).map(Number) } : {};
+  const call: ApiCall = { index: apiCallCount++, atMs, method: String(args.method), url: String(args.url), status: Number(args.status) || 0, timeMs, ...(args.error ? { error: String(args.error) } : {}), ...expect };
   (step.exchanges ??= []).push(call);
   renderApiCalls();
   if (callFailed(call)) announce(`Call failed: ${call.method} ${call.status || 'no response'}`);
@@ -1729,6 +1752,8 @@ function stopRecording(): void {
   }
   if (apiRun) {
     apiRun = false;
+    // Main aborts the requests still in flight and refuses new ones; the calls wait there to be saved.
+    void window.recorder.apiEnd();
     activeMs += Date.now() - segmentStart;
     window.clearInterval(timerHandle);
     announce('API recording stopped');
@@ -1887,7 +1912,7 @@ async function showSaveResult(result: SaveResult, meta: RecordingMeta | null): P
     $<HTMLButtonElement>('show-folder').disabled = true;
     $<HTMLDivElement>('done-icon').textContent = '⚠️';
     $<HTMLDivElement>('done-title').textContent = 'API recording not saved yet';
-    $<HTMLDivElement>('done-meta').textContent = `${result.error}. Its calls are kept until Rasto quits: try again.`;
+    $<HTMLDivElement>('done-meta').textContent = `${result.error}. Its calls are kept until the next recording starts or Rasto quits: try again.`;
   } else if (result.ok) {
     lastSavedPath = result.path;
     const failed = loggedCases.some((c) => c.result === 'fail');
@@ -2479,7 +2504,7 @@ function apiStepExtras(step: HistoryStep): HTMLDetailsElement | null {
   details.appendChild(el('summary', '', parts.join(' · ')));
   const list = el('ul');
   const items = [
-    ...calls.map((c) => ({ seconds: parseAt(c.at), at: c.at, kind: callFailed(c) ? 'request' : 'call', text: `${c.method} ${c.status || 'no response'} ${c.url} · ${c.ms} ms${c.error ? ` · ${c.error}` : ''}` })),
+    ...calls.map((c) => ({ seconds: parseAt(c.at), at: c.at, kind: callFailed(c) ? 'request' : 'call', text: `${c.method} ${c.status || 'no response'} ${c.url}${c.expect?.length ? ` · ${expectedNote(c, callFailed(c))}` : ''} · ${c.ms} ms${c.error ? ` · ${c.error}` : ''}` })),
     ...notes.map((n) => ({ seconds: parseAt(n.at), at: n.at, kind: 'note', text: `Note · ${n.text}` })),
   ].sort((a, b) => a.seconds - b.seconds);
   for (const item of items) {
@@ -2671,7 +2696,10 @@ function ignoredBecause(action: string): string | null {
 async function answerRemote(request: RemoteRequest): Promise<unknown> {
   if (request.command === 'status') return remoteStatus();
   if (request.command === 'record') return remoteRecord(request.args);
-  if (request.command === 'note') return addNote(String(request.args.text ?? ''));
+  if (request.command === 'note') {
+    const noted = addNote(String(request.args.text ?? ''));
+    return apiRun && noted.ok ? { ...apiAnswer(), note: noted.note } : noted;
+  }
   if (request.command === 'exchange') return addExchange(request.args);
 
   const action = String(request.args.action);
@@ -2679,8 +2707,28 @@ async function answerRemote(request: RemoteRequest): Promise<unknown> {
   if (view !== 'recording') return { ok: false, error: 'Not recording', view };
   const ignored = action === 'stop' ? null : ignoredBecause(action);
   if (ignored) return { ...remoteStatus(), ok: false, error: `Ignored: ${ignored}` };
+  const api = apiRun;
+  const closing = activeCase && ['pass', 'fail', 'blocked'].includes(action) ? activeCase.label : null;
   runAction(action === 'done' ? 'pass' : (action as HotkeyAction | 'stop'));
+  if (api) return apiAnswer(closing ? { case: closing, result: action } : undefined);
   return remoteStatus();
+}
+
+/**
+ * rasto_control and rasto_note during an API recording: where it is now, in a line an agent can read between calls
+ * (rasto_status has the rest). `result` is the case a pass / fail / blocked just closed; `ended` once the last one was.
+ */
+function apiAnswer(result?: { case: string; result: string }): Record<string, unknown> {
+  const step = activeCase?.steps[stepIndex];
+  return {
+    ok: true,
+    case: activeCase?.label ?? null,
+    step: step ? `${step.keyword} ${step.text}`.trim() : null,
+    stepIndex: activeCase ? stepIndex + 1 : null,
+    steps: activeCase?.steps.length ?? null,
+    ...(result ? { result } : {}),
+    ...(apiRun ? {} : { ended: true }),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

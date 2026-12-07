@@ -50,9 +50,11 @@ const TOOLS = [
       'Sends an HTTP request from Rasto during an API recording (rasto_record with api: true) and logs it under the ' +
       'current step: method, URL, status, time, headers and bodies, with secrets (credential headers, password and ' +
       'token fields) masked in what is stored. Answers the real response: { ok, status, statusText, headers, body ' +
-      '(text, or base64 with bodyEncoding), truncated (body cut at 64 KB), bodySize, timeMs, failed (status >= 400), ' +
-      'logged { index, case, step } }. ok is false when there was no response (connection refused, DNS, timeout), ' +
-      'with error. http and https only; redirects are returned, not followed; refused when no API recording runs.',
+      '(text, or base64 with bodyEncoding), truncated (body cut at 64 KB), bodySize, timeMs, failed, logged { index, case, step } }. failed is true for a 4xx / 5xx, or, ' +
+      'with expect, for any status not in it (a negative test: expect 404, and a 404 is not a failure; the evidence ' +
+      'and report show "expected 404 ✓"). ok is false when there was no response (connection refused, DNS, ' +
+      'timeout), with error. The call is filed under the step current when it was sent. http and https only; ' +
+      'redirects are returned, not followed; refused when no API recording runs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -62,6 +64,10 @@ const TOOLS = [
         body: { type: 'string', description: 'Request body as text (up to 1 MB)' },
         json: { description: 'Instead of body: a JSON value, sent with Content-Type: application/json' },
         timeoutMs: { type: 'number', description: 'Default 30000, at most 120000' },
+        expect: {
+          description: 'The status this call should get, or a list (e.g. 404, or [200, 204]): failed then means "not one of these"',
+          oneOf: [{ type: 'integer' }, { type: 'array', items: { type: 'integer' } }],
+        },
       },
       required: ['url'],
     },
@@ -90,7 +96,9 @@ const TOOLS = [
     description:
       'Drives the running recording like the hotkeys: next / previous step, pause (toggles), pass / fail / blocked ' +
       '(closes the current case, the next one starts; after the last one the video is saved), done (ends a guide on ' +
-      'its last step), stop. Returns the status. With a guide, wait while the status has a `card` (a title or part ' +
+      'its last step), stop. Returns the status; during an API recording a short answer instead: { ok, case, step, ' +
+      'stepIndex, steps, result? (the case a pass / fail / blocked just closed), ended? } (rasto_status has the rest). ' +
+      'With a guide, wait while the status has a `card` (a title or part ' +
       'card covers the screen) before acting.',
     inputSchema: {
       type: 'object',
@@ -104,7 +112,8 @@ const TOOLS = [
       'Adds a note to the step on screen while recording: it shows above the step label in the video for a few ' +
       'seconds and is kept under that step in the step log, the History, the HTML report and the TestRail comment. ' +
       'Use it to say what you are checking or why ("Checking the total is 27.00", "Retrying: the first login timed ' +
-      'out"). One line, up to 500 characters; never put secrets in it.',
+      'out"). One line, up to 500 characters; never put secrets in it. During an API recording it answers like ' +
+      'rasto_control: { ok, case, step, stepIndex, steps, note }.',
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', maxLength: 500 } },
@@ -221,8 +230,10 @@ const TOOLS = [
       'Everything recorded about a run, per case and step: the step text, its time in the video (seconds), the ' +
       'result, notes, clicks and typing, console errors and warnings, failed requests from the .har (method, URL, ' +
       'status), the clips, and the HTML report path. Use it after a Fail to find what went wrong, then rasto_frames ' +
-      'around that step to see it. For an API recording: each step\'s calls (index, method, URL, status, ms; failed: ' +
-      'true when status >= 400 or no response), the .har with their headers and bodies, and the report.',
+      'around that step to see it. For an API recording: each step\'s calls (index, method, URL, status, ms, ' +
+      'expected when the call had expect, failed: true when not what was expected, the first 2 KB of requestBody and ' +
+      'responseBody as stored with secrets masked, requestBodyCut / responseBodyCut when there is more), the .har ' +
+      'with their headers and whole bodies, and the report.',
     inputSchema: {
       type: 'object',
       properties: {

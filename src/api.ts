@@ -250,17 +250,25 @@ export function checkExchange(input: Record<string, unknown>): Exchange {
 const TEXT_TYPES = /^text\/|json|xml|javascript|x-www-form-urlencoded|graphql|yaml|csv|jwt/i;
 
 /** Reads at most `max` bytes of a body (the rest is dropped, the stream cancelled), with its full size when known. */
-async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<{ data: Buffer; truncated: boolean; size: number; error?: unknown }> {
+async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, signal?: AbortSignal): Promise<{ data: Buffer; truncated: boolean; size: number; error?: unknown }> {
   if (!body) return { data: Buffer.alloc(0), truncated: false, size: 0 };
   const reader = body.getReader();
+  // A read waits for the server: the signal ends the wait itself, whether or not the stream notices.
+  const aborted = new Promise<never>((_, reject) => {
+    const fail = () => reject(signal?.reason ?? new DOMException('aborted', 'AbortError'));
+    if (signal?.aborted) fail();
+    signal?.addEventListener('abort', fail, { once: true });
+  });
+  aborted.catch(() => undefined);
   const chunks: Buffer[] = [];
   let size = 0;
   let truncated = false;
   for (;;) {
     let next: ReadableStreamReadResult<Uint8Array>;
     try {
-      next = await reader.read();
+      next = await (signal ? Promise.race([reader.read(), aborted]) : reader.read());
     } catch (error) {
+      await reader.cancel().catch(() => undefined);
       // Timed out or aborted while the body came: what arrived is kept, with why it stopped.
       return { data: Buffer.concat(chunks), truncated: true, size, error };
     }
@@ -311,7 +319,14 @@ export async function perform(input: RequestInput, abort?: AbortSignal): Promise
   const startedAt = new Date();
   const started = performance.now();
   const expect = input.expect?.length ? { expect: input.expect } : {};
-  const signal = abort ? AbortSignal.any([AbortSignal.timeout(input.timeoutMs), abort]) : AbortSignal.timeout(input.timeoutMs);
+  // One controller for the timeout and the recording's stop, with a plain timer (a signal made by AbortSignal.any or
+  // AbortSignal.timeout can be collected mid-request in Electron, and then never fires).
+  const control = new AbortController();
+  const timer = setTimeout(() => control.abort(new DOMException(`timed out after ${input.timeoutMs} ms`, 'TimeoutError')), input.timeoutMs);
+  const stop = () => control.abort(new DOMException('stopped', 'AbortError'));
+  if (abort?.aborted) stop();
+  abort?.addEventListener('abort', stop, { once: true });
+  const signal = control.signal;
   const requestPart: Exchange['request'] = { method: input.method, url: input.url, headers: input.headers, ...(input.body !== undefined ? { body: input.body } : {}) };
   const sent = new Headers();
   for (const h of input.headers) sent.append(h.name, h.value);
@@ -323,7 +338,7 @@ export async function perform(input: RequestInput, abort?: AbortSignal): Promise
       redirect: 'manual',
       signal,
     });
-    const { data, truncated, size: read, error: bodyError } = await readCapped(response.body, STORED_BODY_MAX);
+    const { data, truncated, size: read, error: bodyError } = await readCapped(response.body, STORED_BODY_MAX, signal);
     // The full size when the server said it (a body cut at 1 MB, or one that didn't finish), else what was read.
     const length = Number(response.headers.get('content-length'));
     const size = truncated && Number.isFinite(length) && length > read ? length : read;
@@ -368,6 +383,9 @@ export async function perform(input: RequestInput, abort?: AbortSignal): Promise
       exchange: { startedAt: startedAt.toISOString(), timeMs, request: requestPart, response: null, error: message, ...expect },
       answer: { status: 0, statusText: '', headers: {}, body: '', truncated: false, bodySize: 0, timeMs, error: message },
     };
+  } finally {
+    clearTimeout(timer);
+    abort?.removeEventListener('abort', stop);
   }
 }
 

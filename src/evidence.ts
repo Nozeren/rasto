@@ -121,7 +121,7 @@ export async function evidence(root: string, extra: string[], recording?: string
     if (!fresh) report = await writeReport(entry.log).catch(() => undefined);
   }
   const selected = cases(entry, caseId);
-  if (entry.kind === 'api') return apiEvidence(root, entry, selected, report);
+  if (entry.kind === 'api') return apiEvidence(root, entry, selected, report, entry.har ? await apiBodies(entry.har).catch(() => new Map()) : new Map());
   return {
     id: recordingId(root, entry.log),
     kind: entry.kind ?? 'test',
@@ -160,8 +160,47 @@ export async function evidence(root: string, extra: string[], recording?: string
   };
 }
 
-/** An API recording's evidence: per step its notes and calls, failed ones (status >= 400, or no response) flagged. */
-function apiEvidence(root: string, entry: HistoryEntry, selected: HistoryEntry['cases'], report: string | undefined): Record<string, unknown> {
+/** What rasto_evidence shows of a body: its start, so an agent can assert on it without opening the .har. */
+const EVIDENCE_BODY_MAX = 2048;
+
+type CallBodies = { requestBody?: string; requestBodyCut?: true; responseBody?: string; responseBodyCut?: true; responseEncoding?: 'base64' };
+
+/** The request and response bodies of an API recording's .har (already redacted), by call index, cut at EVIDENCE_BODY_MAX. */
+async function apiBodies(har: string): Promise<Map<number, CallBodies>> {
+  const parsed = JSON.parse(await fs.readFile(har, 'utf-8')) as {
+    log?: { entries?: { _index?: number; request?: { postData?: { text?: string }; _truncated?: boolean }; response?: { content?: { text?: string; encoding?: string; _truncated?: boolean } } }[] };
+  };
+  const cut = (text: string, before = false) => {
+    const over = text.length > EVIDENCE_BODY_MAX;
+    return { text: over ? text.slice(0, EVIDENCE_BODY_MAX) : text, cut: over || before };
+  };
+  const bodies = new Map<number, CallBodies>();
+  for (const e of parsed.log?.entries ?? []) {
+    if (typeof e._index !== 'number') continue;
+    const one: CallBodies = {};
+    const sent = e.request?.postData?.text;
+    if (sent) {
+      const c = cut(sent, !!e.request?._truncated);
+      one.requestBody = c.text;
+      if (c.cut) one.requestBodyCut = true;
+    }
+    const got = e.response?.content?.text;
+    if (got) {
+      const c = cut(got, !!e.response?.content?._truncated);
+      one.responseBody = c.text;
+      if (c.cut) one.responseBodyCut = true;
+      if (e.response?.content?.encoding === 'base64') one.responseEncoding = 'base64';
+    }
+    bodies.set(e._index, one);
+  }
+  return bodies;
+}
+
+/**
+ * An API recording's evidence: per step its notes and calls, failed ones flagged (a 4xx / 5xx, or with `expect` a status
+ * not in it, or no response), with the start of their bodies.
+ */
+function apiEvidence(root: string, entry: HistoryEntry, selected: HistoryEntry['cases'], report: string | undefined, bodies: Map<number, CallBodies>): Record<string, unknown> {
   const all = entry.cases.flatMap((c) => c.steps.flatMap((s) => s.exchanges ?? []));
   return {
     id: recordingId(root, entry.log),
@@ -173,7 +212,7 @@ function apiEvidence(root: string, entry: HistoryEntry, selected: HistoryEntry['
     overall: entry.overall,
     calls: all.length,
     failedCalls: all.filter((e) => e.failed).length,
-    note: 'Times are seconds since the start of the recording. Each call\'s headers and bodies (secrets masked) are in the .har, by index, and in the report.',
+    note: `Times are seconds since the start of the recording. Bodies are as stored (secrets masked), their first ${EVIDENCE_BODY_MAX / 1024} KB; requestBodyCut / responseBodyCut say there is more. Each call's headers and whole bodies are in the .har, by index, and in the report.`,
     cases: selected.map((c) => ({
       id: c.id,
       row: c.row,
@@ -188,7 +227,18 @@ function apiEvidence(root: string, entry: HistoryEntry, selected: HistoryEntry['
           text: step.text,
           at: seconds(step.at),
           ...(step.notes?.length ? { notes: step.notes } : {}),
-          calls: calls.map((e) => ({ index: e.index, at: seconds(e.at), method: e.method, url: e.url, status: e.status, ms: e.ms, ...(e.failed ? { failed: true } : {}), ...(e.error ? { error: e.error } : {}) })),
+          calls: calls.map((e) => ({
+            index: e.index,
+            at: seconds(e.at),
+            method: e.method,
+            url: e.url,
+            status: e.status,
+            ms: e.ms,
+            ...(e.expect ? { expected: e.expect } : {}),
+            ...(e.failed ? { failed: true } : {}),
+            ...(e.error ? { error: e.error } : {}),
+            ...bodies.get(e.index),
+          })),
           ...(failed ? { failedCalls: failed } : {}),
         };
       }),

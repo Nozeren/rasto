@@ -9,6 +9,7 @@ import path from 'path';
 import { caseLabel, caseSpans, SavedClip } from './clips';
 import { formatTime, isGuideRun, LoggedCase, NetworkSummary, RecordingMeta } from './output';
 import { addAttachmentToResult, addResultForCase, parseCaseId, STATUS_ID } from './testrail';
+import { failedExchange } from './api';
 
 export interface SavedRecording {
   /** 'api': an API recording, no video (video is ''). */
@@ -65,13 +66,14 @@ function apiComment(recording: SavedRecording, c: LoggedCase): string {
   for (const s of c.steps) {
     lines.push(`- ${formatTime(s.atMs)} · ${s.section} ${s.position}/${s.total}: ${`${s.keyword} ${s.text}`.trim()}`);
     for (const e of s.exchanges ?? []) {
-      const failed = e.status >= 400 || e.status === 0 || !!e.error;
-      lines.push(`  - ${failed ? '✗' : '✓'} ${e.method} ${e.status || e.error || 'no response'} ${e.url} (${e.timeMs} ms)`);
+      const failed = failedExchange(e);
+      const expected = e.expect?.length ? `, expected ${e.expect.join(' or ')}` : '';
+      lines.push(`  - ${failed ? '✗' : '✓'} ${e.method} ${e.status || e.error || 'no response'} ${e.url} (${e.timeMs} ms${expected})`);
     }
     for (const n of s.notes ?? []) lines.push(`  - Note: ${n.text}`);
   }
   const calls = c.steps.flatMap((s) => s.exchanges ?? []);
-  const failed = calls.filter((e) => e.status >= 400 || e.status === 0 || !!e.error).length;
+  const failed = calls.filter(failedExchange).length;
   lines.push('', `Calls: ${plural(calls.length, 'call')}${failed ? `, ${failed} failed` : ''} (headers and bodies, secrets masked, in the .har and the report)`);
   return lines.join('\n');
 }

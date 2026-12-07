@@ -249,6 +249,8 @@ main { min-height: 0; position: relative; }
 .rec-calls .url { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
 .rec-calls .ms { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .rec-calls .error { grid-column: 2 / -1; font-size: 12px; overflow-wrap: anywhere; }
+.rec-calls .expect { grid-column: 2 / -1; grid-row: 2; font-size: 12px; color: var(--pass); }
+.rec-calls li.failed .expect { color: var(--fail); }
 .rec-calls-empty { margin: 8px 0 0; }
 .rec-steps .step-line { padding: 6px 10px; border-radius: 8px; cursor: pointer; }
 .rec-steps .step-line.current { background: var(--accent-soft); }

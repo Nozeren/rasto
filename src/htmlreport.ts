@@ -29,7 +29,7 @@ export interface LogStep {
   actions?: { at: string; kind: string; text: string; value?: string }[];
   notes?: { at: string; text: string }[];
   /** An API recording's calls during this step (output.ts LoggedExchange). */
-  exchanges?: { index: number; at: string; method: string; url: string; status: number; ms: number; failed?: boolean; error?: string }[];
+  exchanges?: { index: number; at: string; method: string; url: string; status: number; ms: number; failed?: boolean; error?: string; expect?: number[] }[];
 }
 
 export interface LogCase {
@@ -369,13 +369,20 @@ const headersHtml = (list: { name: string; value: string }[]) =>
 
 type LoggedCall = NonNullable<LogStep['exchanges']>[number];
 
-const callFailed = (c: LoggedCall) => !!c.failed || c.status >= 400 || c.status === 0 || !!c.error;
+/** The log says: a 4xx / 5xx, or with `expect` a status not in it, or no response. */
+const callFailed = (c: LoggedCall) => !!c.failed;
+
+/** "expected 404 ✓", "expected 200 or 201 ✗", or nothing when the call had no `expect`. */
+export function expectedText(c: { status: number; expect?: number[]; failed?: boolean }): string {
+  if (!c.expect?.length) return '';
+  return `expected ${c.expect.join(' or ')} ${c.failed ? '✗' : '✓'}`;
+}
 
 /** One call: a line (method, status, URL, time) that unfolds to the request and the response. */
 function callHtml(call: LoggedCall, entry: HarEntry | undefined): string {
   const failed = callFailed(call);
   const status = call.status ? String(call.status) : 'no response';
-  const head = `<summary><span class="method">${escape(call.method)}</span><span class="status${failed ? ' bad' : ''}">${escape(status)}</span><span class="url">${escape(call.url)}</span><span class="ms">${call.ms} ms</span><span class="at">${escape(call.at)}</span></summary>`;
+  const head = `<summary><span class="method">${escape(call.method)}</span><span class="status${failed ? ' bad' : ''}">${escape(status)}</span><span class="url">${escape(call.url)}</span>${call.expect?.length ? `<span class="expect${failed ? ' bad' : ''}">${escape(expectedText(call))}</span>` : ''}<span class="ms">${call.ms} ms</span><span class="at">${escape(call.at)}</span></summary>`;
   const error = call.error ? `<div class="err">${escape(call.error)}</div>` : '';
   const detail = entry
     ? `<div class="exchange"><div><h4>Request</h4>${headersHtml(entry.request.headers)}${entry.request.postData ? bodyHtml(entry.request.postData.text, entry.request.postData.mimeType, entry.request._truncated) : ''}</div>
@@ -401,7 +408,7 @@ function apiSummaryText(log: StepLog, when: string): string {
     for (const step of c.steps) {
       lines.push(`  ${step.at}  ${step.step.padEnd(15)} ${step.text}`);
       for (const n of step.notes ?? []) lines.push(`    ${n.at}  note: ${n.text}`);
-      for (const call of step.exchanges ?? []) lines.push(`    ${call.at}  ${callFailed(call) ? '✗' : '✓'} ${call.method} ${call.status || call.error || 'no response'} ${call.url} (${call.ms} ms)`);
+      for (const call of step.exchanges ?? []) lines.push(`    ${call.at}  ${callFailed(call) ? '✗' : '✓'} ${call.method} ${call.status || call.error || 'no response'} ${call.url}${call.expect?.length ? ` (${expectedText(call)})` : ''} (${call.ms} ms)`);
     }
     const at = failingStep(c);
     if (at) lines.push(`  → ${RESULT_LABEL[c.result]} at ${at.at}, ${at.step}: ${at.text}`);
@@ -420,6 +427,7 @@ const API_STYLE = `
   .method{font:700 12px ui-monospace,monospace;min-width:56px} .status{font:700 12px ui-monospace,monospace;color:var(--pass);min-width:34px}
   .status.bad{color:var(--fail)} .url{flex:1;word-break:break-all;font-family:ui-monospace,monospace;font-size:12.5px}
   .ms,.at{color:var(--muted);font-size:12px;white-space:nowrap}
+  .expect{font-size:12px;color:var(--pass);white-space:nowrap} .expect.bad{color:var(--fail)}
   details.call .err{padding:0 10px}
   .exchange{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:4px 10px 10px}
   @media (max-width:900px){.exchange{grid-template-columns:minmax(0,1fr)}}

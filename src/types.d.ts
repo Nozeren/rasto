@@ -24,6 +24,8 @@ interface ApiCall {
   status: number;
   timeMs: number;
   error?: string;
+  /** The statuses the caller expected (rasto_request `expect`). */
+  expect?: number[];
 }
 
 /** The same in a saved step log (output.ts LoggedExchange). */
@@ -36,6 +38,7 @@ interface LoggedApiCall {
   ms: number;
   failed?: true;
   error?: string;
+  expect?: number[];
 }
 
 /** A clip saved next to the recording (clips.ts). */
@@ -374,6 +377,8 @@ interface RecorderApi {
   saveRecording(meta: RecordingMeta): Promise<SaveResult>;
   /** Starts keeping the exchanges of an API recording (main refuses /request and /exchange otherwise). */
   apiBegin(): Promise<void>;
+  /** Ends the API recording in main: requests in flight are aborted, later ones refused. */
+  apiEnd(): Promise<void>;
   /** Saves an API recording: step log, .har and report. */
   saveApiRecording(meta: RecordingMeta): Promise<SaveResult>;
   unsavedList(): Promise<UnsavedRecording[]>;

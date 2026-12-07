@@ -7,7 +7,7 @@
  *   rasto-remote tabs
  *   rasto-remote record <file.feature | guide.md> (--window <title> | --tab <title or URL>) [--subject <name>] [--config <name>] [--run <R100>]
  *   rasto-remote record (<file.feature> | --steps "<Gherkin>") --api      (an API recording: no video)
- *   rasto-remote request <METHOD> <url> [--header k:v]… [--data <body> | --json <json>] [--timeout <ms>]
+ *   rasto-remote request <METHOD> <url> [--header k:v]… [--data <body> | --json <json>] [--timeout <ms>] [--expect <status>[,<status>…]]
  *   rasto-remote next | previous | pause | pass | fail | blocked | done | stop     (done ends a guide)
  *   rasto-remote tutorial schema | check <script.json> | render <script.json> | status [job]
  *   rasto-remote frames | recordings | evidence …
@@ -26,7 +26,7 @@ const USAGE = `Usage:
 
 API recordings (no video: the HTTP calls of each step are the evidence):
   rasto-remote record (<file.feature> | --steps "<Gherkin text>") --api [--subject <name>] [--config <name>] [--run <R100>]
-  rasto-remote request <METHOD> <url> [--header "Name: value"]… [--data <body> | --json <json>] [--timeout <ms>]
+  rasto-remote request <METHOD> <url> [--header "Name: value"]… [--data <body> | --json <json>] [--timeout <ms>] [--expect <status>[,<status>…]]
                                    (performed by Rasto, logged under the current step; prints the real response)
 
 Tutorials (a script.json rendered to a narrated video, inside Rasto):
@@ -101,7 +101,7 @@ function run(args) {
   return null;
 }
 
-/** request <METHOD> <url> [--header k:v]… [--data <body> | --json <json>] [--timeout <ms>] */
+/** request <METHOD> <url> [--header k:v]… [--data <body> | --json <json>] [--timeout <ms>] [--expect <status>[,<status>…]] */
 function request([method, url, ...rest]) {
   const headers = {};
   rest.forEach((arg, i) => {
@@ -121,7 +121,16 @@ function request([method, url, ...rest]) {
     }
   }
   const timeout = option(rest, 'timeout');
-  return rasto.request({ method: method.toUpperCase(), url, headers, body: option(rest, 'data'), json: parsed, timeoutMs: timeout ? Number(timeout) : undefined });
+  const expect = option(rest, 'expect');
+  return rasto.request({
+    method: method.toUpperCase(),
+    url,
+    headers,
+    body: option(rest, 'data'),
+    json: parsed,
+    timeoutMs: timeout ? Number(timeout) : undefined,
+    expect: expect ? expect.split(',').map((s) => Number(s.trim())) : undefined,
+  });
 }
 
 function tutorial([sub, ...rest]) {
