@@ -200,7 +200,7 @@ function createWindow(): void {
 // Recording HUD: a small always-on-top bar shown while recording, kept out of screen captures. The main window keeps
 // compositing and recording while hidden (backgroundThrottling is off); the HUD only displays state and sends actions.
 
-const HUD_WIDTH = 690;
+const HUD_WIDTH = 760;
 /** Two rows of controls and the step, which is two lines high (hud.css .step). */
 const HUD_HEIGHT = 146;
 
@@ -421,7 +421,9 @@ async function saveRecording(webm: string, meta: RecordingMeta, output: OutputSe
     };
     await saveSettings(settings);
     lastSaved = { video, log, har, clips, meta, subject: output.subject, config: output.config, network };
-    return { ok: true, ...result, log, network, clips, report };
+    // The size of the file as it is now: the chapters and subtitles were added after compress measured it.
+    const bytes = await fs.stat(video).then((s) => s.size).catch(() => result.bytes);
+    return { ok: true, ...result, bytes, log, network, clips, report };
   } catch (error) {
     // Keep the raw capture so nothing is lost; tell the user where it is.
     return { ok: false, error: (error as Error).message, raw: webm };

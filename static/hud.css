@@ -98,7 +98,9 @@ button.pass { background: #137a3f; }
 button.fail { background: #cf3137; }
 button.blocked { background: #a85c00; }
 /* Stop ends the run: apart from Pause, and outlined, so it is not the button the hand finds first. */
-button.stop { background: #2c2c2e; border-color: #ff8078; color: #ff8078; }
+/* Stop is not a verdict: a plain button, its red square the only red (Fail is the red button). */
+button.stop .icon { color: #ff8078; }
+.group-label { font-size: 11px; font-weight: 600; color: #a1a1a6; white-space: nowrap; }
 .divider { width: 1px; align-self: stretch; background: #636366; margin: 0 6px; }
 
 /* Countdown before recording starts */

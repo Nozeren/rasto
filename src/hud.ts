@@ -52,24 +52,36 @@
       cap.hidden = !shared || !keys.length;
       cap.textContent = keys[keys.length - 1] ?? '';
       const name = action === 'pass' ? (s.guide ? 'Guide done' : 'This case passed') : action === 'fail' ? 'This case failed' : 'This case is blocked';
-      byId<HTMLButtonElement>(action).title = keys.length ? `${name}. Hotkey: ${keys.join(' + ')}` : name;
+      byId<HTMLButtonElement>(action).title = keys.length ? `${name} (${keys.join(keys.some((k) => /[⌃⌥⇧⌘]/.test(k)) ? '' : '+')})` : name;
     });
+    // The hint row gives the shortcuts in full: "Step Ctrl+Alt+← / →  ·  Case result Ctrl+Alt+1 / 2 / 3".
+    const mac = (s.keys?.pass ?? []).some((k) => /[⌃⌥⇧⌘]/.test(k));
+    const join = (keys: string[]) => keys.join(mac ? '' : '+');
+    const group = (name: string, list: string[][]): (string | HTMLElement)[] => {
+      const set = list.filter((keys) => keys.length);
+      if (!set.length) return [];
+      const lead = set[0].slice(0, -1);
+      const same = set.every((keys) => keys.length === lead.length + 1 && lead.every((k, i) => keys[i] === k));
+      const cap = document.createElement('kbd');
+      cap.textContent = same ? `${join(lead)}${lead.length && !mac ? '+' : ''}${set.map((keys) => keys[keys.length - 1]).join(' / ')}` : set.map(join).join(' / ');
+      return [`${name} `, cap];
+    };
     const hint = byId('keys-hint');
-    hint.hidden = !shared;
-    if (shared && hint.dataset.keys !== combos[0].slice(0, -1).join('+')) {
-      hint.dataset.keys = combos[0].slice(0, -1).join('+');
-      // "Ctrl + Alt + the key on a button": what the 1, 2, 3 on the buttons are, said once.
+    const parts = [
+      group('Step', [s.keys?.previous ?? [], s.keys?.next ?? []]),
+      group(s.guide ? 'Done' : 'Case result', s.guide ? [s.keys?.pass ?? []] : combos),
+    ].filter((p) => p.length);
+    const signature = JSON.stringify([s.keys, s.guide]);
+    hint.hidden = !parts.length;
+    if (hint.dataset.keys !== signature) {
+      hint.dataset.keys = signature;
       hint.textContent = '';
-      for (const key of combos[0].slice(0, -1)) {
-        const cap = document.createElement('kbd');
-        cap.textContent = key;
-        hint.append(cap, ' + ');
-      }
-      hint.append('the key on a button');
-      hint.title = `Hotkeys: hold ${combos[0].slice(0, -1).join(' + ')} and press the key shown on Pass, Fail or Blocked. They work while your app has the focus.`;
+      parts.forEach((p, i) => hint.append(...(i ? ['  ·  '] : []), ...p));
+      hint.title = 'Hotkeys. They work while your app has the focus.';
     }
+    byId('case-group').hidden = s.guide;
     for (const [id, action, label] of [['prev', 'previous', 'Previous step'], ['next', 'next', 'Next step'], ['note', 'note', 'Add a note to this step']] as const) {
-      describeButton(id, s.keys?.[action]?.length ? `${label}. Hotkey: ${s.keys[action].join(' + ')}` : label);
+      describeButton(id, s.keys?.[action]?.length ? `${label} (${s.keys[action].join(s.keys[action].some((k) => /[⌃⌥⇧⌘]/.test(k)) ? '' : '+')})` : label);
     }
 
     const stepEl = byId('step');
