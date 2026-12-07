@@ -242,8 +242,16 @@ async function run() {
 
   const feature = fs.readFileSync(path.join(FIXTURES, 'checkout.feature'), 'utf-8');
   const $ = (id) => `document.getElementById('${id}')`;
-  await shot('cases', { delay: 1000, js: `
+  // The README's quick start: the three steps of examples/first-test.feature, pasted on their own.
+  const firstTest = fs.readFileSync(path.join(ROOT, 'examples', 'first-test.feature'), 'utf-8')
+    .split('\n').filter((line) => /^\s*(Given|When|Then) /.test(line)).map((line) => line.trim()).join('\n');
+  await shot('first-test', { delay: 1000, js: `
     ${$('toggle-paste')}.click(); await new Promise((r) => setTimeout(r, 200));
+    ${$('paste-text')}.value = ${JSON.stringify(firstTest)}; ${$('paste-text')}.dispatchEvent(new Event('input'));
+    ${$('paste-use')}.click(); await new Promise((r) => setTimeout(r, 600));
+    const details = document.querySelector('#case-card details'); if (details) details.open = true;` });
+  await shot('cases', { delay: 1000, js: `
+    if (${$('paste-box')}.hidden) ${$('toggle-paste')}.click(); await new Promise((r) => setTimeout(r, 200));
     ${$('paste-text')}.value = ${JSON.stringify(feature)}; ${$('paste-text')}.dispatchEvent(new Event('input'));
     ${$('paste-use')}.click(); await new Promise((r) => setTimeout(r, 600));
     if (!${$('add-all-rows')}.hidden) ${$('add-all-rows')}.click();
