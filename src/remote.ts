@@ -8,7 +8,7 @@
  * bin/rasto.js (CLI) and bin/rasto-mcp.js (MCP server) read that file.
  */
 import { app } from 'electron';
-import { randomBytes, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { promises as fs } from 'fs';
 import http from 'http';
 import path from 'path';
@@ -145,6 +145,14 @@ async function route(request: http.IncomingMessage, handlers: RemoteHandlers): P
   return [404, { ok: false, error: `Unknown request: ${key}` }];
 }
 
+/**
+ * Removes a remote.json left by a Rasto that didn't quit cleanly; called at start, while this one holds the
+ * single-instance lock, so no other Rasto of this user-data folder can be serving it.
+ */
+export async function removeStaleRemoteInfo(): Promise<void> {
+  if (!server) await fs.rm(remoteInfoPath(), { force: true });
+}
+
 export async function startRemote(handlers: RemoteHandlers): Promise<void> {
   if (server) return;
   token = randomBytes(24).toString('hex');
@@ -154,6 +162,18 @@ export async function startRemote(handlers: RemoteHandlers): Promise<void> {
       response.writeHead(status, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify(body));
     };
+    // GET /hello?nonce=: proves this is the Rasto of remote.json without the client sending the token first (a
+    // remote.json left by a crash could point at someone else's port): HMAC-SHA256(token, nonce), nothing else.
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (request.method === 'GET' && url.pathname === '/hello') {
+      const nonce = url.searchParams.get('nonce') ?? '';
+      if (!/^[0-9a-f]{32,128}$/.test(nonce)) {
+        reply(400, { ok: false, error: 'nonce must be 32 to 128 hex characters' });
+        return;
+      }
+      reply(200, { ok: true, proof: createHmac('sha256', token).update(nonce).digest('hex') });
+      return;
+    }
     if (!authorized(request)) {
       reply(401, { ok: false, error: 'Missing or wrong token' });
       return;

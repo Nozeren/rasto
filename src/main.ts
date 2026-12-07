@@ -16,7 +16,7 @@ import { writeReport } from './htmlreport';
 import { Feature, hasGherkinStructure, parseGherkin } from './gherkin';
 import { parseGuide } from './guide';
 import { baseName, guideToken, isGuideRun, listHistory, NetworkSummary, nextSeq, outputFolder, readHarRequests, RecordingMeta, writeChapters, writeStepLog } from './output';
-import { remoteInfoPath, startRemote, stopRemote } from './remote';
+import { remoteInfoPath, removeStaleRemoteInfo, startRemote, stopRemote } from './remote';
 import { ffmpegPath } from './compress';
 import { postRun, SavedRecording } from './report';
 import { startScreencast, stopScreencast, tabThumbnail } from './screencast';
@@ -39,7 +39,8 @@ const configKeys = require(path.join(__dirname, '..', 'bin', 'config-keys.js')) 
   isSecret(key: string): boolean;
   parseValue(key: string, raw: unknown, home?: string): unknown;
   getValue(settings: unknown, key: string): unknown;
-  setValue(settings: unknown, key: string, value: unknown): void;
+  /** Answers the secrets it cleared: changing where a secret is sent clears it. */
+  setValue(settings: unknown, key: string, value: unknown): string[];
   listValues(settings: unknown): Record<string, unknown>;
 };
 
@@ -1146,6 +1147,7 @@ async function remoteConfig(body: Record<string, unknown>): Promise<unknown> {
     const key = String(body.key);
     if (!('value' in body)) return { ok: true, key, value: configKeys.getValue(settings, key) };
     const value = configKeys.parseValue(key, body.value, app.getPath('home'));
+    let cleared: string[] = [];
     if (configKeys.isSecret(key)) {
       const secret = String(value);
       if (secret && !safeStorage.isEncryptionAvailable()) return { ok: false, error: 'The system keychain is not available, so the secret cannot be stored safely.' };
@@ -1153,16 +1155,22 @@ async function remoteConfig(body: Record<string, unknown>): Promise<unknown> {
       if (key === 'testrail.key') settings.testrail.apiKeyEncrypted = encrypted;
       else settings.rumo.tokenEncrypted = encrypted;
     } else {
-      configKeys.setValue(settings, key, value);
+      cleared = configKeys.setValue(settings, key, value);
     }
     await saveSettings(settings);
     if (key.startsWith('testrail.')) applyTestRailCredentials();
     if (key === 'recording.remoteControl') await applyRemoteControl();
     settingsChanged();
-    return { ok: true, key, value: configKeys.getValue(settings, key) };
+    return { ok: true, key, value: configKeys.getValue(settings, key), ...clearedNote(cleared) };
   } catch (error) {
     return failure(error);
   }
+}
+
+/** The answer's note when changing an address or user cleared the secret that was sent there. */
+function clearedNote(cleared: string[]): Record<string, unknown> {
+  if (!cleared.length) return {};
+  return { cleared, note: `${cleared.join(', ')} cleared: it was given for the old value. Give it again in a terminal: rasto config set ${cleared[0]} -` };
 }
 
 /** POST /config/test { service: testrail | rumo }: the "Test connection" buttons of ⚙ Settings. */
@@ -1488,6 +1496,7 @@ if (!app.requestSingleInstanceLock({ argv: process.argv })) {
     // macOS: hidden means no Dock icon either, until `rasto show`.
     if (hidden && process.platform === 'darwin') app.dock?.hide();
     settings = await loadSettings();
+    await removeStaleRemoteInfo();
     // Writes the file under the new app name on first run, so settings migrated from test-recorder stick.
     await saveSettings(settings);
     applyTestRailCredentials();

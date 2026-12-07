@@ -253,9 +253,9 @@ const TOOLS = [
     name: 'rasto_config',
     description:
       'Reads or changes Rasto\'s settings without its window: no arguments lists them, { key } reads one, { key, value } ' +
-      'sets one (it applies at once). Keys: ' + Object.entries(configKeys.KEYS).filter(([, spec]) => !spec.secret).map(([key, spec]) => `${key} (${spec.doc})`).join('; ') +
-      '. Secrets (testrail.key, rumo.token) show only as set / not set and cannot be set here: ask the person to run ' +
-      '`rasto config set testrail.key -` in a terminal.',
+      'sets one (it applies at once). Keys: ' + Object.entries(configKeys.KEYS).filter(([key]) => !configKeys.isCredential(key)).map(([key, spec]) => `${key} (${spec.doc})`).join('; ') +
+      '. TestRail and Rumo settings (testrail.*, rumo.*) are read only here (secrets show only as set / not set): ask ' +
+      'the person to run `rasto config set testrail.url …` or `rasto config set testrail.key -` in a terminal.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -293,10 +293,13 @@ const TOOLS = [
   },
 ];
 
-/** rasto_config: anything but setting a secret (credentials are the person's to give, in a terminal). */
+/**
+ * rasto_config: TestRail and Rumo settings are read only here (the person sets them in a terminal): an agent that could
+ * change an address could have the stored key sent to its own server.
+ */
 function configTool(args) {
-  if (args.key !== undefined && args.value !== undefined && configKeys.isSecret(args.key)) {
-    return { ok: false, error: `${args.key} is a secret: agents can't set it. Ask the person to run, in a terminal: rasto config set ${args.key} -` };
+  if (args.key !== undefined && args.value !== undefined && configKeys.isCredential(args.key)) {
+    return { ok: false, error: `${args.key} is a TestRail / Rumo setting: agents can't change those. Ask the person to run, in a terminal: rasto config set ${args.key} ${configKeys.isSecret(args.key) ? '-' : '<value>'}` };
   }
   if (args.key !== undefined && !configKeys.KEYS[args.key]) return { ok: false, error: `Unknown setting "${args.key}"` };
   return rasto.config(args.key === undefined ? {} : args.value === undefined ? { key: args.key } : { key: args.key, value: args.value });

@@ -9,6 +9,7 @@
  * the same remote.json.
  */
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -27,14 +28,59 @@ function userDataFolder() {
 
 const logFile = () => path.join(userDataFolder(), 'rasto.log');
 
-/** remote.json ({ port, token, pid }), or null when Rasto isn't serving the remote control. */
-function readConnection() {
+function alive(pid) {
   try {
-    const connection = JSON.parse(fs.readFileSync(path.join(userDataFolder(), 'remote.json'), 'utf-8'));
-    return connection && connection.port && connection.token ? connection : null;
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: it exists, it just isn't ours to signal.
+    return error.code === 'EPERM';
+  }
+}
+
+/**
+ * remote.json ({ port, token, pid }), or null when Rasto isn't serving the remote control. One whose Rasto is gone (a
+ * crash) is removed: its port may belong to another program by now, which must never get the token.
+ */
+function readConnection() {
+  const file = path.join(userDataFolder(), 'remote.json');
+  let connection;
+  try {
+    connection = JSON.parse(fs.readFileSync(file, 'utf-8'));
   } catch {
     return null;
   }
+  if (!connection || !connection.port || !connection.token) return null;
+  if (!Number.isInteger(connection.pid) || !alive(connection.pid)) {
+    fs.rmSync(file, { force: true });
+    return null;
+  }
+  return connection;
+}
+
+/**
+ * Checks, without sending the token, that the port is the Rasto of remote.json: it must answer HMAC-SHA256(token,
+ * nonce) for a fresh random nonce. Only then is anything sent with the token (or a secret).
+ */
+function verify(connection) {
+  const nonce = crypto.randomBytes(32).toString('hex');
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: connection.port, path: `/hello?nonce=${nonce}`, timeout: 2000 }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => (data += chunk));
+      res.on('end', () => {
+        try {
+          const proof = Buffer.from(String(JSON.parse(data).proof || ''), 'hex');
+          const expected = crypto.createHmac('sha256', connection.token).update(nonce).digest();
+          resolve(proof.length === expected.length && crypto.timingSafeEqual(proof, expected));
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
 }
 
 /** One request to the running Rasto; rejects when it can't be reached. */
@@ -75,6 +121,7 @@ function call(connection, method, route, body, timeoutMs = 0) {
 async function running() {
   const connection = readConnection();
   if (!connection) return null;
+  if (!(await verify(connection))) return null;
   try {
     const info = await call(connection, 'GET', '/ping', undefined, 2000);
     return info && info.ok ? { connection, info } : null;

@@ -211,10 +211,11 @@ async function config(args) {
   // Stopped: settings.json, which Rasto reads when it starts.
   const stored = readSettingsFile();
   if (sub === 'set') {
-    configKeys.setValue(stored, key, value);
+    const cleared = configKeys.setValue(stored, key, value);
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
     fs.writeFileSync(settingsFile(), JSON.stringify(stored, null, 2));
-    return { ok: true, key, value: configKeys.getValue(stored, key), running: false, file: settingsFile() };
+    const note = cleared.length ? { cleared, note: `${cleared.join(', ')} cleared: it was given for the old value. Give it again: ${NAME} config set ${cleared[0]} -` } : {};
+    return { ok: true, key, value: configKeys.getValue(stored, key), ...note, running: false, file: settingsFile() };
   }
   if (key) return { ok: true, key, value: configKeys.getValue(stored, key), running: false };
   return { ok: true, settings: configKeys.listValues(stored), running: false, file: settingsFile() };

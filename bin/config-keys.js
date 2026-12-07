@@ -34,6 +34,23 @@ const KEYS = {
   'rumo.token': { at: ['rumo', 'tokenEncrypted'], type: 'secret', default: '', secret: true, doc: 'Rumo API token (secret: from stdin with -, or --from-env VAR)' },
 };
 
+/**
+ * Changing where a stored secret is sent (the address, or the TestRail user it belongs to) clears that secret: the
+ * person gives it again (`rasto config set testrail.key -`). Otherwise whoever can change settings (an agent, a script)
+ * could point the address at their own server and receive the key on the next post.
+ */
+const CLEARS = { 'testrail.url': 'testrail.key', 'testrail.user': 'testrail.key', 'rumo.url': 'rumo.token' };
+
+/** TestRail and Rumo settings: only a person in a terminal changes them, never an agent (rasto_config reads them). */
+const isCredential = (key) => /^(testrail|rumo)\./.test(key);
+
+/** https, or http only to this computer (a local test server). */
+function safeAddress(text) {
+  if (/^https:\/\//i.test(text)) return true;
+  const match = /^http:\/\/([^/:?#]+|\[[^\]]+\])(?::\d+)?(?:[/?#]|$)/i.exec(text);
+  return !!match && ['localhost', '127.0.0.1', '[::1]'].includes(match[1].toLowerCase());
+}
+
 function known(key) {
   const spec = KEYS[key];
   if (!spec) throw new Error(`Unknown setting "${key}". Settings: ${Object.keys(KEYS).join(', ')}`);
@@ -75,7 +92,7 @@ function parseValue(key, raw, home) {
     }
     case 'url':
       if (typeof text !== 'string') return fail('an address');
-      if (text && !/^https?:\/\/[^\s]+$/i.test(text)) return fail('an http:// or https:// address (or "" to clear it)');
+      if (text && (!/^https?:\/\/[^\s]+$/i.test(text) || !safeAddress(text))) return fail('an https:// address (http:// only for localhost), or "" to clear it');
       return text.replace(/\/+$/, '');
     case 'name':
       if (typeof text !== 'string' || /[\\/]/.test(text) || text === '.' || text === '..') return fail('a name without / or \\');
@@ -99,16 +116,25 @@ function getValue(settings, key) {
   return value === undefined ? spec.default : value;
 }
 
-/** Sets a non-secret value in a settings object (settings.json's shape), creating the sections it needs. */
+/**
+ * Sets a non-secret value in a settings object (settings.json's shape), creating the sections it needs. Answers the
+ * secrets it cleared (CLEARS), when the value changed where a stored secret is sent.
+ */
 function setValue(settings, key, value) {
   const spec = known(key);
   if (spec.secret) throw new Error(`${key} is a secret: it is stored encrypted by the running app`);
+  const before = getValue(settings, key);
   let node = settings;
   for (const part of spec.at.slice(0, -1)) {
     if (!node[part] || typeof node[part] !== 'object') node[part] = {};
     node = node[part];
   }
   node[spec.at[spec.at.length - 1]] = value;
+  const secret = CLEARS[key];
+  if (!secret || before === value || getValue(settings, secret) !== 'set') return [];
+  const at = KEYS[secret].at;
+  settings[at[0]][at[1]] = '';
+  return [secret];
 }
 
 /** Every key with its value, for `rasto config` (secrets as set / not set). */
@@ -116,4 +142,4 @@ function listValues(settings) {
   return Object.fromEntries(Object.keys(KEYS).map((key) => [key, getValue(settings, key)]));
 }
 
-module.exports = { KEYS, isSecret, parseValue, getValue, setValue, listValues };
+module.exports = { KEYS, CLEARS, isSecret, isCredential, parseValue, getValue, setValue, listValues };
