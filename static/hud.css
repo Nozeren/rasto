@@ -25,29 +25,46 @@ button:focus-visible, .row.note input:focus-visible { outline: 2px solid #5aaaff
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .dot { animation: none; }
+  .state-chip .icon { animation: none; }
 }
 
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .grow { flex: 1; }
 .muted { color: #a1a1a6; white-space: nowrap; }
 
-.dot { width: 10px; height: 10px; border-radius: 50%; background: #ff3b30; animation: pulse 1.2s ease-in-out infinite; flex: none; }
-.dot.paused { animation: none; background: #8e8e93; }
-@keyframes pulse { 50% { opacity: 0.3; } }
+/* Icons: inline SVG from the sprite in hud.html, drawn in the text colour. */
+/* The sprite itself takes no room (the hidden attribute does nothing on an svg). */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The state, as a mark and a word (the dark values of styles.css's colour roles). */
+.state-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; border-radius: 4px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #472320; color: #ff8078; }
+.state-chip .icon { width: 14px; height: 14px; }
+.state-chip[data-state="recording"] .icon { animation: breathe 1.6s ease-in-out infinite; }
+.state-chip[data-state="paused"], .state-chip[data-state="starting"] { background: #43301a; color: #f5ab4a; }
+@keyframes breathe { 50% { opacity: 0.6; } }
 .timer { font-weight: 700; font-variant-numeric: tabular-nums; }
 .label { font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: #64a8ff; white-space: nowrap; }
 
 .step {
   font-size: 14.5px;
   font-weight: 500;
-  padding: 6px 10px;
+  /* No bottom padding: a clamped box shows the start of the next line in it. The transparent border stands in. */
+  padding: 6px 10px 0;
+  border-bottom: 6px solid transparent;
   border-radius: 8px;
   background: #2c2c2e;
-  white-space: nowrap;
+  /* Always two lines high, so the bar doesn't jump; a longer step ends in "…" and shows whole on hover. */
+  height: calc(2 * 1.35em + 12px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  border-left: 3px solid #ff8078;
 }
+/* Paused: the step's edge and the chip turn amber, and the result buttons are off. */
+body.paused .step, body.counting .step { border-left-color: #f5ab4a; }
 .step.flash { color: #fff; font-weight: 700; }
 .kw { font-weight: 700; }
 .kw-Given { color: #60a5fa; } .kw-When { color: #fbbf24; } .kw-Then { color: #34d399; } .kw-And, .kw-But { color: #a1a1a6; }
@@ -58,9 +75,14 @@ button:focus-visible, .row.note input:focus-visible { outline: 2px solid #5aaaff
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
   font: inherit;
   font-weight: 600;
-  padding: 5px 11px;
+  padding: 0 10px;
   border-radius: 7px;
   border: 1px solid #85858b;
   background: #2c2c2e;
@@ -69,15 +91,17 @@ button {
 }
 button:hover:not(:disabled) { filter: brightness(1.2); }
 button:disabled { opacity: 0.35; cursor: default; }
-button.ghost { border: none; background: none; color: #a1a1a6; font-size: 15px; padding: 2px 6px; }
+button.ghost { border: none; background: none; color: #a1a1a6; min-height: 24px; width: 28px; padding: 0; }
+button.icon-only { width: 32px; padding: 0; }
 button.result { border: none; color: #fff; }
 button.pass { background: #137a3f; }
 button.fail { background: #cf3137; }
 button.blocked { background: #a85c00; }
-button.stop { background: #d42a1f; border-color: #d42a1f; color: #fff; }
+/* Stop ends the run: apart from Pause, and outlined, so it is not the button the hand finds first. */
+button.stop { background: #2c2c2e; border-color: #ff8078; color: #ff8078; }
+.divider { width: 1px; align-self: stretch; background: #48484a; margin: 0 2px; }
 
 /* Countdown before recording starts */
-body.counting .dot { animation: none; background: #8e8e93; }
 .count { display: inline-block; min-width: 22px; font-size: 16px; line-height: 1; font-weight: 800; color: #ff8078; font-variant-numeric: tabular-nums; }
 
 /* The note box: a row under the controls while it is open. */

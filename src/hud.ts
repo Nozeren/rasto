@@ -33,13 +33,12 @@
     if (!state) return;
     const s = state;
     byId('timer').textContent = s.countdownUntil ? '00:00' : format(elapsed(s));
-    byId('dot').classList.toggle('paused', s.paused);
     byId('label').textContent = s.label;
     byId('position').textContent = `${s.section} ${s.position}/${s.total}`;
     byId('cases').textContent = s.caseCount > 1 ? `Case ${s.caseIndex + 1}/${s.caseCount}` : '';
 
     // A guide ends with Done and has no Fail or Blocked, also while the countdown runs.
-    byId<HTMLButtonElement>('pass').textContent = s.guide ? '✓ Done' : '✓ Pass';
+    byId('pass-label').textContent = s.guide ? 'Done' : 'Pass';
     byId<HTMLButtonElement>('fail').hidden = s.guide;
     byId<HTMLButtonElement>('blocked').hidden = s.guide;
 
@@ -47,10 +46,17 @@
     const remaining = s.countdownUntil ? Math.ceil((s.countdownUntil - Date.now()) / 1000) : 0;
     const counting = remaining > 0;
     document.body.classList.toggle('counting', counting);
+    document.body.classList.toggle('paused', s.paused && !counting);
+    // The state as a mark and a word: Starting, Paused, Recording.
+    const [stateName, stateWord, stateMark] = counting ? ['starting', 'Starting', 'clock'] : s.paused ? ['paused', 'Paused', 'pause'] : ['recording', 'Recording', 'record'];
+    byId('state').dataset.state = stateName;
+    byId('state-text').textContent = stateWord;
+    byId('state-icon').setAttribute('href', `#i-${stateMark}`);
     if (counting) {
       stepEl.classList.remove('flash');
       stepEl.style.background = '';
       stepEl.innerHTML = '';
+      stepEl.title = '';
       const big = document.createElement('span');
       big.className = 'count';
       big.textContent = String(remaining);
@@ -58,10 +64,12 @@
       byId('timer').textContent = '00:00';
       ['prev', 'next', 'pass', 'fail', 'blocked', 'pause'].forEach((id) => (byId<HTMLButtonElement>(id).disabled = true));
       describeButton('stop', 'Cancel');
+      byId('stop-label').textContent = 'Cancel';
       announce('Recording is about to start');
       return;
     }
     describeButton('stop', 'Stop recording');
+    byId('stop-label').textContent = 'Stop';
     announce(s.paused ? 'Recording paused' : 'Recording');
 
     const flashing = s.flash && Date.now() < s.flash.until;
@@ -69,7 +77,9 @@
     stepEl.style.background = flashing && s.flash ? s.flash.color : '';
     if (flashing && s.flash) {
       stepEl.textContent = s.flash.text;
+      stepEl.title = s.flash.text;
     } else {
+      stepEl.title = `${s.guide ? `${s.position}.` : s.keyword} ${s.text}`.trim();
       stepEl.innerHTML = '';
       const marker = document.createElement('span');
       // A guide shows its step number where a case shows the Given / When / Then keyword.
@@ -81,8 +91,9 @@
     byId<HTMLButtonElement>('prev').disabled = !s.canPrevious || s.finishing;
     byId<HTMLButtonElement>('next').disabled = !s.canNext || s.finishing;
     ['pass', 'fail', 'blocked'].forEach((id) => (byId<HTMLButtonElement>(id).disabled = s.paused || s.finishing));
-    byId<HTMLButtonElement>('pause').textContent = s.paused ? '▶' : 'Ⅱ';
-    describeButton('pause', s.paused ? 'Resume' : 'Pause');
+    byId('pause-label').textContent = s.paused ? 'Resume' : 'Pause';
+    byId('pause-icon').setAttribute('href', `#i-${s.paused ? 'play' : 'pause'}`);
+    byId<HTMLButtonElement>('pause').title = s.paused ? 'Resume the recording' : 'Pause the recording';
     byId<HTMLButtonElement>('pause').disabled = s.finishing;
   }
 

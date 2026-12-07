@@ -201,7 +201,8 @@ function createWindow(): void {
 // compositing and recording while hidden (backgroundThrottling is off); the HUD only displays state and sends actions.
 
 const HUD_WIDTH = 660;
-const HUD_HEIGHT = 124;
+/** Two rows of controls and the step, which is two lines high (hud.css .step). */
+const HUD_HEIGHT = 146;
 
 /** The main window was hidden for a recording without a HUD (closeHud brings it back, as with a HUD). */
 let hidMainForRecording = false;
