@@ -2,9 +2,9 @@
 
 ## Reporting a problem
 
-Please don't describe a security problem in a public issue. Open an
-[issue](https://github.com/Nozeren/rasto/issues) titled "Security report" with no details, and the maintainer will
-arrange a private way to send them.
+Please don't describe a security problem in a public issue. Report it privately instead:
+[Report a vulnerability](https://github.com/Nozeren/rasto/security/advisories/new) (the repository's **Security** tab
+→ **Report a vulnerability**). Only the maintainer sees the report.
 
 ## What Rasto exposes
 
