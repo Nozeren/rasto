@@ -7,13 +7,21 @@
   <link rel="stylesheet" href="confirm.css">
 </head>
 <body>
-  <h1>Allow Rasto to <span id="what"></span>?</h1>
-  <p>Asked by: <span id="who"></span>.</p>
-  <p class="muted">Only allow it if you asked for it. Click Allow with the mouse; Escape cancels. Without an answer it is
-    cancelled in <span id="seconds"></span> s.</p>
+  <main role="alertdialog" aria-labelledby="title" aria-describedby="details rules">
+    <h1 id="title">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>
+      <span>Allow Rasto to <span id="what"></span>?</span>
+    </h1>
+    <dl id="details">
+      <div id="how-line" hidden><dt>Setting</dt><dd id="how"></dd></div>
+      <div><dt>Asked by</dt><dd id="who"></dd></div>
+    </dl>
+    <p class="muted" id="rules">This lowers privacy: allow it only if you asked for it. Allow works with a mouse click only; Esc
+      cancels. With no answer in <span id="seconds"></span> s it is not allowed.</p>
+  </main>
   <div class="buttons">
-    <button id="cancel" type="button" tabindex="-1">Cancel</button>
     <button id="allow" type="button" tabindex="-1" disabled>Allow</button>
+    <button id="cancel" type="button" tabindex="-1">Don't allow</button>
   </div>
   <script src="confirm.js"></script>
 </body>

@@ -5,7 +5,14 @@
   const bridge = window.rastoConfirm;
   const asked = await bridge.request();
   if (!asked) return;
-  document.getElementById('what').textContent = asked.what;
+  // A setting change arrives as "set <key> to <value>: <what it means>": lead with what it means, the key under it.
+  // Anything else is shown whole. Every word main sent is on screen either way.
+  const setting = /^set ([\w.]+ to (?:true|false)): (.+)$/s.exec(asked.what);
+  document.getElementById('what').textContent = setting ? setting[2] : asked.what;
+  if (setting) {
+    document.getElementById('how').textContent = setting[1];
+    document.getElementById('how-line').hidden = false;
+  }
   document.getElementById('who').textContent = asked.who;
   document.getElementById('seconds').textContent = String(asked.seconds);
   const allow = document.getElementById('allow');

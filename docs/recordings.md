@@ -27,7 +27,7 @@ folders you set in **③ Save to** and that are remembered between runs:
 | `config` | Where or how, e.g. `staging_chrome` |
 | `seq` | One more than the highest `NN_` already in the folder (`03a_…` counts as 3) |
 | `cases` | Case ids joined with `-`; an Examples row is added after a `.` (`C101.guest`) |
-| `overall` | `fail` if any case failed, else `incomplete` if stopped before a case got its result, else `blocked` if any was blocked, else `pass` (`result` when no case got a result) |
+| `overall` | `fail` if any case failed, else `incomplete` if stopped before a case got its result, else `blocked` if any was blocked, else `pass`; `no-result` when the run was stopped before any case got one (`result` in recordings made up to 0.4, which still open) |
 
 A guide is saved as `<seq>_<title>.mp4` (see [Guides](guides.md)).
 
@@ -69,12 +69,17 @@ VLC, QuickTime, IINA, mpv and video sites list the steps and jump to them, and t
 ![The report: what went wrong first, then the video beside the steps](screenshots/report.png)
 
 The `.html` is the one file to send to a developer: it opens offline in any browser, no Rasto needed. It starts with
-**what went wrong**: each failed or blocked case, the step it failed on, and the console errors and failed requests
-before it (the cause often shows a step or two earlier), with **Watch the failure** to play the moments before it.
+**what went wrong**: each failed or blocked case, the step that was on screen when it was marked, the earlier step the
+errors start in when there is one (the cause often shows a step or two before the check that fails), and the console
+errors and failed requests, with **Watch the failure** to play the moments before it. An **Environment** block lists
+the subject, config, date, length, what was recorded and the Rasto version. A run stopped before its results says so
+("Stopped early: no result"), never "passed".
 
-Below, the video sits beside the steps (passed cases folded): click any time to jump the video there. Under each step
-are its clicks and typing, console errors and warnings and failed requests. **Copy summary** copies the cases, steps
-and errors as plain text for a ticket. **Files** has the step log and the `.har` inside the report, to download.
+Below, the video sits beside the steps (passed cases folded): click any time to jump the video there. Its controls are
+under the picture, so the step label in the frame is never covered. Under each step are its clicks and typing, console
+errors and warnings and failed requests. **Next failure** scrolls to the next step with an error or a failure.
+**Copy summary** copies the cases, steps and errors as Markdown for a ticket. **Files** has the step log and the `.har`
+inside the report, to download. The report follows the system's light or dark look and prints with everything unfolded.
 
 Size limits: the video is embedded up to 25 MB; a longer one plays from the `.mp4`, so send that too. A `.har` over
 15 MB stays next to the video instead of inside the report.
@@ -144,7 +149,7 @@ It is named like any recording and leaves:
 Times are from the start of the recording; a call is under the step that was current when it was sent. A call fails
 when its status is 400 or more, or when there was no response (`status` 0 and an `error`) or its body didn't finish.
 A call sent with `expect` (a negative test, `expect: 404`) fails when its status isn't one of those instead; the log
-keeps `"expect": [404]` and the report shows "expected 404 ✓". Scenarios without a `@C` tag are named `S1`, `S2`… by
+keeps `"expect": [404]` and the report shows "expected 404" with a check mark (a cross when it wasn't met). Scenarios without a `@C` tag are named `S1`, `S2`… by
 their order in the feature.
 
 Secrets are masked before anything is stored, with the `.har` rules:

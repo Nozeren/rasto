@@ -2,13 +2,14 @@
  * Where a recording goes and what it is called:
  *   <root>/<subject>/<config>/<seq>_<cases>_<overall>.mp4   (+ the same name with .json for the step log)
  * e.g. ~/Desktop/checkout/staging_chrome/03_C101.guest-C102_fail.mp4
+ * <overall> is pass, fail, blocked, incomplete (some cases got no result) or no-result (stopped before any result).
  *
  * A guide is named after its title, without a result, and also gets a .md with its steps as chapters:
  *   <seq>_<title>.mp4 (+ .json, .md), e.g. 01_export-a-report-as-csv.mp4
  *
  * An API recording (api.ts) has no video: the same name with .json (kind "api"), .har and .html.
  */
-import { promises as fs } from 'fs';
+import { promises as fs, readFileSync } from 'fs';
 import path from 'path';
 import type { ExchangeSummary } from './api';
 import type { SavedClip } from './clips';
@@ -125,14 +126,34 @@ export function guideToken(title: string): string {
   return slug(title.toLowerCase()).replace(/[.@]/g, '-').replace(/-+/g, '-').slice(0, GUIDE_NAME_MAX).replace(/^-|-$/g, '') || 'guide';
 }
 
-/** fail beats blocked beats pass; a case without a result (stopped early) makes the run incomplete. A guide is done or incomplete. */
+/** A run stopped before any case got its result. Until 0.4 this was 'result' (a file named …_result): see readOverall. */
+export const NO_RESULT = 'no-result';
+
+/**
+ * fail beats blocked beats pass; a case without a result (stopped early) makes the run incomplete, and a run where no
+ * case got one is 'no-result'. A guide is done or incomplete.
+ */
 export function overallResult(cases: LoggedCase[]): string {
   if (isGuideRun(cases)) return cases[0].result ? 'done' : 'incomplete';
-  if (!cases.length || cases.every((c) => c.result === null)) return 'result';
+  if (!cases.length || cases.every((c) => c.result === null)) return NO_RESULT;
   if (cases.some((c) => c.result === 'fail')) return 'fail';
   if (cases.some((c) => c.result === null)) return 'incomplete';
   if (cases.some((c) => c.result === 'blocked')) return 'blocked';
   return 'pass';
+}
+
+/** A step log's overall result as read back: recordings made before the rename say 'result' for a run with none. */
+export function readOverall(overall: unknown): string {
+  return overall === 'result' ? NO_RESULT : typeof overall === 'string' ? overall : '';
+}
+
+/** Rasto's version, for the step log (so a report can say what made it); '' when package.json can't be read. */
+function rastoVersion(): string {
+  try {
+    return String((JSON.parse(readFileSync(path.join(__dirname, '..', 'package.json'), 'utf-8')) as { version?: string }).version ?? '');
+  } catch {
+    return '';
+  }
 }
 
 export function caseToken(c: LoggedCase): string {
@@ -189,8 +210,10 @@ export async function writeStepLog(
 ): Promise<void> {
   const { network, clips } = extras;
   const guide = isGuideRun(meta.cases);
+  const rasto = rastoVersion();
   const log = {
     ...(guide ? { kind: 'guide' } : meta.kind === 'api' ? { kind: 'api' } : {}),
+    ...(rasto ? { rasto } : {}),
     ...(video ? { video: path.basename(video) } : {}),
     subject: output.subject,
     config: output.config,
@@ -351,7 +374,7 @@ export async function readHistoryEntry(log: string, subjectDir?: string, configD
       config: data.config ?? path.basename(configDir ?? folder),
       startedAt: data.startedAt ?? '',
       duration: data.duration ?? '',
-      overall: data.overall ?? '',
+      overall: readOverall(data.overall),
       cases: data.cases,
       ...(data.browserConsole ? { browserConsole: data.browserConsole } : {}),
       ...(harExists ? { har, network: data.network } : {}),
